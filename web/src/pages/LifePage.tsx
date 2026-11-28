@@ -36,7 +36,6 @@ export function LifePage() {
   const [params] = useSearchParams();
   const [story, setStory] = useState<LifeStory | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -52,13 +51,6 @@ export function LifePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
-  useEffect(() => {
-    if (!story) return;
-    const m = story.memorial;
-    const years = [yearOf(m.birthDate), yearOf(m.deathDate)].filter(Boolean).join('–');
-    document.title = `${fullName(m)}${years ? ` (${years})` : ''}`;
-  }, [story]);
-
   if (error?.status === 404) return <NotFound message="This memorial isn't available. The family may have made it private or taken it down." />;
   if (error) {
     return (
@@ -70,6 +62,19 @@ export function LifePage() {
     );
   }
   if (!story) return <Loading />;
+  return <LifeStoryView story={story} />;
+}
+
+// The life page layout itself. Used for visitors, and for the family's
+// preview (preview=true hides the memory form and the share button).
+export function LifeStoryView({ story, preview = false }: { story: LifeStory; preview?: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const m = story.memorial;
+    const years = [yearOf(m.birthDate), yearOf(m.deathDate)].filter(Boolean).join('–');
+    document.title = `${preview ? 'Preview: ' : ''}${fullName(m)}${years ? ` (${years})` : ''}`;
+  }, [story, preview]);
 
   const m = story.memorial;
   const directions = mapsLink(m);
@@ -198,7 +203,7 @@ export function LifePage() {
 
           {(m.allowTributes || story.tributes.length > 0) && (
             <Section title="Memories" id="memories">
-              <Guestbook slug={m.slug} firstName={m.nickname || m.firstName} tributes={story.tributes} open={m.allowTributes} />
+              <Guestbook slug={m.slug} firstName={m.nickname || m.firstName} tributes={story.tributes} open={m.allowTributes && !preview} />
             </Section>
           )}
 
@@ -215,9 +220,11 @@ export function LifePage() {
               justifyContent: 'space-between',
             }}
           >
-            <Button onClick={share} startIcon={<IosShare />} variant="text">
-              Share this page
-            </Button>
+            {!preview ? (
+              <Button onClick={share} startIcon={<IosShare />} variant="text">
+                Share this page
+              </Button>
+            ) : <span />}
             <Link component={RouterLink} to="/" sx={{ color: 'text.secondary', fontWeight: 400 }}>
               Filling in the Dash
             </Link>

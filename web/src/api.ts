@@ -110,21 +110,196 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let res: Response;
+// ---------- the family's login ----------
+// The login token is kept in the browser so families stay signed in.
+const TOKEN_KEY = 'ftd.token';
+export const session = {
+  get: (): string | null => {
+    try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+  },
+  set: (token: string | null) => {
+    try {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch { /* private browsing: stays signed in until the tab closes */ }
+  },
+};
+// Called when the server says the login has expired (set by auth.tsx).
+let onSignedOut: () => void = () => {};
+export const whenSignedOut = (fn: () => void) => { onSignedOut = fn; };
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  const token = session.get();
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
   try {
-    res = await fetch(`/api${path}`, {
+    return await fetch(`/api${path}`, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
   }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body);
   const data = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? 'Something went wrong. Please try again.');
+  if (res.status === 401 && session.get()) {
+    session.set(null);
+    onSignedOut();
+  }
+  if (!res.ok) {
+    const fields: { field: string; message: string }[] = data?.fields ?? [];
+    const detail = fields.length ? ` (${fields.map((f) => f.field).join(', ')})` : '';
+    throw new ApiError(res.status, (data?.error ?? 'Something went wrong. Please try again.') + detail);
+  }
   return data as T;
 }
+
+// ---------- family side types ----------
+
+export type Role = 'owner' | 'editor';
+export interface User { id: string; email: string; fullName: string }
+
+export interface MyMemorial {
+  id: string;
+  slug: string;
+  firstName: string;
+  lastName: string;
+  birthDate: string | null;
+  deathDate: string | null;
+  status: 'draft' | 'published' | 'archived';
+  visibility: 'public' | 'unlisted' | 'private';
+  role: Role;
+}
+
+// Everything on the memorial row, for the editing screens.
+export interface MemorialRecord extends PublicMemorial {
+  status: 'draft' | 'published' | 'archived';
+  visibility: 'public' | 'unlisted' | 'private';
+  coverMediaId: string | null;
+}
+
+export interface Member {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: Role;
+  relationship: string | null;
+}
+
+export interface Invitation {
+  id: string;
+  email: string;
+  role: Role;
+  relationship: string | null;
+  expiresAt: string;
+}
+
+export type ApprovalAction = 'delete_memorial' | 'remove_owner' | 'transfer_ownership' | 'change_slug';
+export interface Approval {
+  id: string;
+  action: ApprovalAction;
+  payload: Record<string, string>;
+  reason: string | null;
+  requestedBy: string;
+  requestedByName?: string;
+  status: string;
+  requestedAt: string;
+}
+
+export interface PendingTribute extends Tribute {
+  authorEmail: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export interface ManageData extends Omit<LifeStory, 'memorial'> {
+  memorial: MemorialRecord;
+  myRole: Role;
+  members: Member[];
+  pendingTributeCount: number;
+  pendingApprovals: Approval[];
+  visits: { total: number; fromQr: number; last30Days: number };
+  links: { page: string; qr: string };
+}
+
+// The four kinds of story pieces share the same routes on the server.
+export type StoryKind = 'chapters' | 'timeline' | 'facts' | 'relationships';
+
+const enc = encodeURIComponent;
+
+export const family = {
+  register: (b: { email: string; password: string; fullName: string }) =>
+    request<{ token: string; user: User }>('POST', '/auth/register', b),
+  login: (b: { email: string; password: string }) =>
+    request<{ token: string; user: User }>('POST', '/auth/login', b),
+  me: () => request<{ user: User; memorials: MyMemorial[] }>('GET', '/auth/me'),
+
+  createMemorial: (b: Record<string, unknown>) =>
+    request<{ memorial: MemorialRecord }>('POST', '/memorials', b),
+  manage: (id: string) => request<ManageData>('GET', `/memorials/${id}`),
+  updateMemorial: (id: string, b: Record<string, unknown>) =>
+    request<{ memorial: MemorialRecord }>('PATCH', `/memorials/${id}`, b),
+  setPublishing: (id: string, b: { status: 'draft' | 'published'; visibility: 'public' | 'unlisted' | 'private' }) =>
+    request<{ memorial: MemorialRecord }>('PUT', `/memorials/${id}/publishing`, b),
+
+  // QR code image (needs the login, so it's fetched rather than linked)
+  qrImage: async (id: string, format: 'png' | 'svg', size = 1024): Promise<Blob> => {
+    const res = await send('GET', `/memorials/${id}/qr.${format}?size=${size}`);
+    if (!res.ok) throw new ApiError(res.status, 'Could not load the QR code');
+    return res.blob();
+  },
+
+  // Story pieces
+  addItem: (id: string, kind: StoryKind, b: Record<string, unknown>) =>
+    request<{ item: any }>('POST', `/memorials/${id}/${kind}`, b),
+  updateItem: (id: string, kind: StoryKind, itemId: string, b: Record<string, unknown>) =>
+    request<{ item: any }>('PATCH', `/memorials/${id}/${kind}/${itemId}`, b),
+  deleteItem: (id: string, kind: StoryKind, itemId: string) =>
+    request<null>('DELETE', `/memorials/${id}/${kind}/${itemId}`),
+  reorder: (id: string, kind: StoryKind | 'media', ids: string[]) =>
+    request<null>('PUT', `/memorials/${id}/${kind}/order`, { ids }),
+
+  // Photos and videos
+  uploadUrl: (id: string, b: { kind: Media['kind']; mimeType: string; sizeBytes: number; caption?: string }) =>
+    request<{ media: Media; upload: { url: string; method: string; headers: Record<string, string> } }>(
+      'POST', `/memorials/${id}/media/upload-url`, b),
+  finishUpload: (id: string, mediaId: string, b: { width?: number; height?: number }) =>
+    request<{ media: Media }>('POST', `/memorials/${id}/media/${mediaId}/complete`, b),
+  updateMedia: (id: string, mediaId: string, b: Record<string, unknown>) =>
+    request<{ media: Media }>('PATCH', `/memorials/${id}/media/${mediaId}`, b),
+  deleteMedia: (id: string, mediaId: string) => request<null>('DELETE', `/memorials/${id}/media/${mediaId}`),
+
+  // Guestbook
+  tributes: (id: string, status: 'pending' | 'approved' | 'rejected') =>
+    request<{ tributes: PendingTribute[] }>('GET', `/memorials/${id}/tributes?status=${status}`),
+  decideTribute: (id: string, tributeId: string, decision: 'approve' | 'reject') =>
+    request<{ tribute: PendingTribute }>('POST', `/memorials/${id}/tributes/${tributeId}/${decision}`),
+  deleteTribute: (id: string, tributeId: string) => request<null>('DELETE', `/memorials/${id}/tributes/${tributeId}`),
+
+  // Family members and invitations
+  invite: (id: string, b: { email: string; role: Role; relationship?: string }) =>
+    request<{ invitation: Invitation; inviteLink: string }>('POST', `/memorials/${id}/invitations`, b),
+  invitations: (id: string) => request<{ invitations: Invitation[] }>('GET', `/memorials/${id}/invitations`),
+  cancelInvite: (id: string, inviteId: string) => request<null>('DELETE', `/memorials/${id}/invitations/${inviteId}`),
+  updateMember: (id: string, userId: string, b: { role?: Role; relationship?: string | null }) =>
+    request<unknown>('PATCH', `/memorials/${id}/members/${userId}`, b),
+  removeMember: (id: string, userId: string) => request<null>('DELETE', `/memorials/${id}/members/${userId}`),
+  invitePreview: (token: string) =>
+    request<{ invitation: { email: string; role: Role; invitedByName: string; memorial: { firstName: string; lastName: string; birthDate: string | null; deathDate: string | null } } }>(
+      'GET', `/invitations/${enc(token)}`),
+  acceptInvite: (token: string) => request<{ memorialId: string; role: Role }>('POST', `/invitations/${enc(token)}/accept`),
+
+  // Requests that need both owners
+  approvals: (id: string) => request<{ approvals: Approval[] }>('GET', `/memorials/${id}/approvals`),
+  requestApproval: (id: string, b: { action: ApprovalAction; payload?: Record<string, string>; reason?: string }) =>
+    request<{ approval: Approval; message: string }>('POST', `/memorials/${id}/approvals`, b),
+  decideApproval: (id: string, approvalId: string, decision: 'approve' | 'reject' | 'cancel') =>
+    request<{ approval: Approval }>('POST', `/memorials/${id}/approvals/${approvalId}/${decision}`),
+};
 
 export const api = {
   lifeStory: (slug: string, viaQr: boolean) =>

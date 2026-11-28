@@ -109,6 +109,16 @@ export function Home() {
           )}
         </Box>
       )}
+
+      <Box sx={{ mt: 8, pt: 4, borderTop: `1px solid ${colors.mist}`, textAlign: 'center' }}>
+        <Typography sx={{ color: 'text.secondary', mb: 2 }}>
+          Creating a memorial for someone you've lost, or helping a family with theirs?
+        </Typography>
+        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <Button component={RouterLink} to="/signup" variant="contained">Create a memorial</Button>
+          <Button component={RouterLink} to="/family" variant="outlined">Family sign in</Button>
+        </Box>
+      </Box>
     </Container>
   );
 }
