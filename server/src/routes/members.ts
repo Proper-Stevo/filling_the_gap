@@ -4,6 +4,7 @@ import { hashToken, makeOneTimeToken, requireAuth, requireRole } from '../auth';
 import { config } from '../config';
 import { audit, pool, query, queryOne, transaction } from '../db';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
+import { manageLink, nameOf, notifyFamily, notifyUsers } from '../notify';
 import { camel, camelAll, idParam, optionalText } from '../util';
 
 // ---------------------------------------------------------------------
@@ -132,6 +133,13 @@ membersRouter.patch('/members/:userId', async (req, res) => {
   await audit(pool, {
     memorialId, userId: req.user!.id, action: 'member.update', targetType: 'user', targetId, details: body,
   });
+  if (body.role === 'owner' && member.role !== 'owner') {
+    await notifyUsers(pool, memorialId, [targetId], {
+      kind: 'member.promoted',
+      message: `${await nameOf(pool, req.user!.id)} made you a co-owner of a memorial you help with.`,
+      link: manageLink(memorialId),
+    });
+  }
   res.json({ member: camel(row) });
 });
 
@@ -155,6 +163,25 @@ membersRouter.delete('/members/:userId', async (req, res) => {
   await transaction(async (db) => {
     await db.query(`DELETE FROM memorial_members WHERE memorial_id = $1 AND user_id = $2`, [memorialId, targetId]);
     await audit(db, { memorialId, userId: req.user!.id, action: 'member.remove', targetType: 'user', targetId });
+    const { rows: [m] } = await db.query(`SELECT first_name, last_name FROM memorials WHERE id = $1`, [memorialId]);
+    const memorialName = `${m.first_name} ${m.last_name}`;
+    const actor = await nameOf(db, req.user!.id);
+    if (targetId === req.user!.id) {
+      // Someone left on their own
+      await notifyFamily(db, memorialId, {
+        kind: 'member.left', message: `${actor} stopped helping with the memorial for ${memorialName}.`,
+        link: manageLink(memorialId, 'family'),
+      }, { except: targetId });
+    } else {
+      // An owner removed an editor: tell the person removed and the other owner.
+      await notifyUsers(db, memorialId, [targetId], {
+        kind: 'member.removed', message: `${actor} removed you from the memorial for ${memorialName}.`,
+      });
+      await notifyFamily(db, memorialId, {
+        kind: 'member.removed', message: `${actor} removed ${await nameOf(db, targetId)} as an editor.`,
+        link: manageLink(memorialId, 'family'),
+      }, { except: req.user!.id });
+    }
   });
   res.status(204).end();
 });
@@ -216,6 +243,11 @@ invitationsRouter.post('/:token/accept', requireAuth, async (req, res) => {
       memorialId: invite.memorial_id, userId: req.user!.id, action: 'invite.accept',
       targetType: 'invitation', targetId: invite.id, details: { role: invite.role },
     });
+    await notifyFamily(db, invite.memorial_id, {
+      kind: 'invite.accepted',
+      message: `${await nameOf(db, req.user!.id)} accepted the invitation and joined as ${invite.role === 'owner' ? 'a co-owner' : 'an editor'}.`,
+      link: manageLink(invite.memorial_id, 'family'),
+    }, { except: req.user!.id });
   });
   res.json({ memorialId: invite.memorial_id, role: invite.role });
 });

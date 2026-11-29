@@ -10,19 +10,19 @@ export async function loadStory(memorialId: string) {
     queryOne(`SELECT * FROM memorials WHERE id = $1`, [memorialId]),
     query(
       `SELECT id, title, start_year, end_year, body, sort_order
-         FROM life_chapters WHERE memorial_id = $1
+         FROM life_chapters WHERE memorial_id = $1 AND deleted_at IS NULL
         ORDER BY sort_order, start_year NULLS LAST, created_at`,
       [memorialId],
     ),
     query(
       `SELECT id, chapter_id, event_date, date_precision, title, description, location, sort_order
-         FROM timeline_events WHERE memorial_id = $1
+         FROM timeline_events WHERE memorial_id = $1 AND deleted_at IS NULL
         ORDER BY event_date NULLS LAST, sort_order, created_at`,
       [memorialId],
     ),
     query(
       `SELECT id, label, value, sort_order
-         FROM memorial_facts WHERE memorial_id = $1
+         FROM memorial_facts WHERE memorial_id = $1 AND deleted_at IS NULL
         ORDER BY sort_order, label`,
       [memorialId],
     ),
@@ -33,7 +33,7 @@ export async function loadStory(memorialId: string) {
               CASE WHEN pm.id IS NOT NULL THEN pm.slug END AS related_slug
          FROM relationships r
          LEFT JOIN public_memorials pm ON pm.id = r.related_memorial_id
-        WHERE r.memorial_id = $1
+        WHERE r.memorial_id = $1 AND r.deleted_at IS NULL
         ORDER BY r.sort_order, r.created_at`,
       [memorialId],
     ),

@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth';
 import { config } from '../config';
 import { audit, pool, query, queryOne, transaction } from '../db';
-import { badRequest } from '../errors';
+import { badRequest, forbidden } from '../errors';
 import { loadStory } from '../story';
+import { saveVersion } from '../versions';
 import { camel, camelAll, idParam, isoDate, makeShortCode, makeSlug, optionalText } from '../util';
 
 export const memorialsRouter = Router();
@@ -33,6 +34,7 @@ const FIELD_COLUMNS = {
   latitude: 'latitude',
   longitude: 'longitude',
   allowTributes: 'allow_tributes',
+  tributesOwnersOnly: 'tributes_owners_only',
   coverMediaId: 'cover_media_id',
 } as const;
 
@@ -56,6 +58,7 @@ const memorialFields = z.object({
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
   allowTributes: z.boolean().optional(),
+  tributesOwnersOnly: z.boolean().optional(), // only owners may approve memories
   coverMediaId: z.uuid().nullable().optional(),
 });
 
@@ -138,12 +141,47 @@ memorialsRouter.post('/', async (req, res) => {
   res.status(201).json({ memorial: camel(memorial) });
 });
 
+// GET /api/memorials/similar?firstName=&lastName=&birthDate=&deathDate=
+// Before creating a memorial: is there already a published one for this person?
+// (Drafts are never shown, so nothing private is revealed.)
+const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const ACCENTED = 'áàâäãåéèêëíìîïóòôöõúùûüñçýÿ';
+const UNACCENTED = 'aaaaaaeeeeiiiiooooouuuuncyy';
+const fold = (column: string) => `translate(lower(trim(${column})), '${ACCENTED}', '${UNACCENTED}')`;
+
+memorialsRouter.get('/similar', async (req, res) => {
+  const q = z.object({
+    firstName: z.string().trim().min(1).max(80),
+    lastName: z.string().trim().min(1).max(80),
+    birthDate: isoDate.optional().or(z.literal('')),
+    deathDate: isoDate.optional().or(z.literal('')),
+  }).parse(req.query);
+  const birthYear = q.birthDate ? Number(q.birthDate.slice(0, 4)) : null;
+  const deathYear = q.deathDate ? Number(q.deathDate.slice(0, 4)) : null;
+
+  const rows = await query(
+    `SELECT m.id, m.first_name, m.last_name, m.birth_date, m.death_date, m.cemetery_name,
+            EXISTS (SELECT 1 FROM join_requests j
+                     WHERE j.memorial_id = m.id AND j.user_id = $5 AND j.status = 'pending') AS already_asked
+       FROM public_memorials m
+      WHERE ${fold('m.first_name')} = $1 AND ${fold('m.last_name')} = $2
+        -- if they gave dates, at least one year must match
+        AND ($3::int IS NULL AND $4::int IS NULL
+             OR extract(year FROM m.birth_date) = $3
+             OR extract(year FROM m.death_date) = $4)
+        AND NOT EXISTS (SELECT 1 FROM memorial_members mm WHERE mm.memorial_id = m.id AND mm.user_id = $5)
+      LIMIT 5`,
+    [plain(q.firstName), plain(q.lastName), birthYear, deathYear, req.user!.id],
+  );
+  res.json({ matches: camelAll(rows) });
+});
+
 // GET /api/memorials/:id  — everything for the family's editing screen
 memorialsRouter.get('/:id', async (req, res) => {
   const id = idParam(req);
   const role = await requireRole(id, req.user!.id);
   const story = await loadStory(id);
-  const [members, pendingTributes, pendingApprovals, visits] = await Promise.all([
+  const [members, pendingTributes, pendingApprovals, visits, joinRequests] = await Promise.all([
     query(
       `SELECT u.id AS user_id, u.full_name, u.email, mm.role, mm.relationship, mm.joined_at
          FROM memorial_members mm JOIN users u ON u.id = mm.user_id
@@ -166,6 +204,10 @@ memorialsRouter.get('/:id', async (req, res) => {
          FROM page_visits WHERE memorial_id = $1`,
       [id],
     ),
+    queryOne(
+      `SELECT count(*)::int AS n FROM join_requests WHERE memorial_id = $1 AND status = 'pending'`,
+      [id],
+    ),
   ]);
   res.json({
     ...story,
@@ -173,6 +215,7 @@ memorialsRouter.get('/:id', async (req, res) => {
     members: camelAll(members),
     pendingTributeCount: pendingTributes?.n ?? 0,
     pendingApprovals: camelAll(pendingApprovals),
+    pendingJoinRequestCount: role === 'owner' ? joinRequests?.n ?? 0 : 0,
     visits: camel(visits),
     links: {
       page: `${config.appUrl}/m/${story!.memorial.slug}`,
@@ -184,10 +227,13 @@ memorialsRouter.get('/:id', async (req, res) => {
 // PATCH /api/memorials/:id  — edit the person's details (owners and editors)
 memorialsRouter.patch('/:id', async (req, res) => {
   const id = idParam(req);
-  await requireRole(id, req.user!.id);
+  const role = await requireRole(id, req.user!.id);
   const body = memorialFields.partial().parse(req.body);
+  if (body.tributesOwnersOnly !== undefined && role !== 'owner') {
+    throw forbidden('Only an owner can change who approves memories');
+  }
 
-  const current = await queryOne(`SELECT birth_date, death_date FROM memorials WHERE id = $1`, [id]);
+  const current = await queryOne(`SELECT * FROM memorials WHERE id = $1`, [id]);
   checkDates({
     birthDate: body.birthDate !== undefined ? body.birthDate : current.birth_date,
     deathDate: body.deathDate !== undefined ? body.deathDate : current.death_date,
@@ -204,9 +250,20 @@ memorialsRouter.patch('/:id', async (req, res) => {
   const { cols, values } = columnsFrom(body);
   if (cols.length === 0) throw badRequest('Nothing to update');
   const sets = cols.map((c, i) => `${c} = $${i + 2}`).join(', ');
-  const row = await queryOne(`UPDATE memorials SET ${sets} WHERE id = $1 RETURNING *`, [id, ...values]);
-  await audit(pool, {
-    memorialId: id, userId: req.user!.id, action: 'memorial.update', details: { fields: Object.keys(body) },
+  const row = await transaction(async (db) => {
+    // Keep the earlier version so it can be restored from the History tab.
+    await saveVersion(db, {
+      memorialId: id,
+      targetType: 'memorial',
+      before: current,
+      changes: Object.fromEntries(cols.map((c, i) => [c, values[i]])),
+      userId: req.user!.id,
+    });
+    const { rows } = await db.query(`UPDATE memorials SET ${sets} WHERE id = $1 RETURNING *`, [id, ...values]);
+    await audit(db, {
+      memorialId: id, userId: req.user!.id, action: 'memorial.update', details: { fields: Object.keys(body) },
+    });
+    return rows[0];
   });
   res.json({ memorial: camel(row) });
 });

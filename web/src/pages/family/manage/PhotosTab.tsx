@@ -81,7 +81,7 @@ export function PhotosTab({ data, reload }: TabProps) {
   }
 
   async function remove(p: Media) {
-    if (!window.confirm('Remove this from the memorial? This cannot be undone.')) return;
+    if (!window.confirm('Remove this from the memorial? It stays in History for 30 days, where an owner can restore it.')) return;
     await family.deleteMedia(m.id, p.id);
     await reload();
   }

@@ -18,6 +18,7 @@ export function MemoriesTab({ data, reload }: TabProps) {
   const [status, setStatus] = useState<Status>('pending');
   const [list, setList] = useState<PendingTribute[] | null>(null);
   const [error, setError] = useState('');
+  const canModerate = data.myRole === 'owner' || !data.memorial.tributesOwnersOnly;
 
   async function load(s = status) {
     setList(null);
@@ -47,6 +48,9 @@ export function MemoriesTab({ data, reload }: TabProps) {
   return (
     <Box sx={{ maxWidth: 760 }}>
       <Typography variant="h3" component="h2" sx={{ mb: 1 }}>Memories from visitors</Typography>
+      {!canModerate && (
+        <Alert severity="info" sx={{ mb: 2 }}>The owners have chosen to approve memories themselves. You can read them here.</Alert>
+      )}
       {!data.memorial.allowTributes && (
         <Alert severity="info" sx={{ mb: 2 }}>The guestbook is turned off, so visitors can't share new memories. You can turn it on under Details.</Alert>
       )}
@@ -73,11 +77,11 @@ export function MemoriesTab({ data, reload }: TabProps) {
                 {t.relationship && `, ${t.relationship}`}
                 {t.authorEmail && ` (${t.authorEmail})`}
               </Typography>
-              <Box sx={{ display: 'flex', gap: 1, mt: 2, flexWrap: 'wrap' }}>
+              {canModerate && <Box sx={{ display: 'flex', gap: 1, mt: 2, flexWrap: 'wrap' }}>
                 {status !== 'approved' && <Button variant="contained" size="small" onClick={() => decide(t, 'approve')}>Approve</Button>}
                 {status !== 'rejected' && <Button variant="outlined" size="small" onClick={() => decide(t, 'reject')}>{status === 'approved' ? 'Take down' : 'Turn down'}</Button>}
                 <Button size="small" color="inherit" onClick={() => remove(t)}>Delete</Button>
-              </Box>
+              </Box>}
             </Box>
           ))}
         </Box>

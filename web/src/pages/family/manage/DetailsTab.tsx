@@ -31,13 +31,15 @@ export function DetailsTab({ data, reload }: TabProps) {
   const m = data.memorial;
   const [form, setForm] = useState(() => initial(m));
   const [allowTributes, setAllowTributes] = useState(m.allowTributes);
+  const [ownersOnly, setOwnersOnly] = useState(m.tributesOwnersOnly);
+  const isOwner = data.myRole === 'owner';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
   const start = initial(m);
   const changed = TEXT_FIELDS.filter((f) => form[f] !== start[f]);
-  const dirty = changed.length > 0 || allowTributes !== m.allowTributes;
+  const dirty = changed.length > 0 || allowTributes !== m.allowTributes || ownersOnly !== m.tributesOwnersOnly;
 
   const field = (f: Field, label: string, extra: Record<string, unknown> = {}) => (
     <TextField
@@ -57,6 +59,7 @@ export function DetailsTab({ data, reload }: TabProps) {
     const body: Record<string, unknown> = {};
     for (const f of changed) body[f] = form[f].trim() === '' ? null : form[f].trim();
     if (allowTributes !== m.allowTributes) body.allowTributes = allowTributes;
+    if (ownersOnly !== m.tributesOwnersOnly) body.tributesOwnersOnly = ownersOnly;
     try {
       await family.updateMemorial(m.id, body);
       await reload();
@@ -108,6 +111,21 @@ export function DetailsTab({ data, reload }: TabProps) {
             label="Let visitors share memories (you approve each one first)"
           />
         </Box>
+        <Box sx={{ gridColumn: '1 / -1' }}>
+          <FormControlLabel
+            disabled={!isOwner || !allowTributes}
+            control={<Switch checked={ownersOnly} onChange={(e) => setOwnersOnly(e.target.checked)} />}
+            label={
+              <Box>
+                <Typography>Only owners approve memories</Typography>
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                  {isOwner ? 'When off, editors can approve them too.' : 'Only an owner can change this.'}
+                </Typography>
+              </Box>
+            }
+            sx={{ alignItems: 'flex-start', '& .MuiSwitch-root': { mt: -0.5 } }}
+          />
+        </Box>
       </Group>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -129,7 +147,7 @@ export function DetailsTab({ data, reload }: TabProps) {
           {busy ? 'Saving…' : 'Save changes'}
         </Button>
         {dirty && (
-          <Button onClick={() => { setForm(initial(m)); setAllowTributes(m.allowTributes); }} color="inherit">
+          <Button onClick={() => { setForm(initial(m)); setAllowTributes(m.allowTributes); setOwnersOnly(m.tributesOwnersOnly); }} color="inherit">
             Undo changes
           </Button>
         )}

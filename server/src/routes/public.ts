@@ -2,8 +2,9 @@ import { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { config } from '../config';
-import { query, queryOne } from '../db';
+import { pool, query, queryOne } from '../db';
 import { HttpError, notFound } from '../errors';
+import { manageLink, notifyFamily } from '../notify';
 import { loadStory, toPublic } from '../story';
 import { camelAll, hashIp } from '../util';
 
@@ -18,7 +19,12 @@ const UNACCENTED = 'aaaaaaeeeeiiiiooooouuuuncyy';
 const fold = (column: string) => `translate(lower(coalesce(${column}, '')), '${ACCENTED}', '${UNACCENTED}')`;
 
 const findBySlug = (slug: string) =>
-  queryOne(`SELECT id, allow_tributes FROM public_memorials WHERE slug = $1`, [slug]);
+  queryOne(
+    `SELECT p.id, p.allow_tributes, m.tributes_owners_only
+       FROM public_memorials p JOIN memorials m ON m.id = p.id
+      WHERE p.slug = $1`,
+    [slug],
+  );
 
 // GET /api/public/memorials/:slug  — the life page
 // Add ?via=qr when the visitor arrived by scanning the code.
@@ -111,6 +117,12 @@ publicRouter.post('/memorials/:slug/tributes', async (req, res) => {
      VALUES ($1, $2, $3, $4, $5, $6)`,
     [found.id, body.authorName, body.authorEmail || null, body.relationship || null, body.message, ipHash],
   );
+  // Let whoever approves memories know one is waiting.
+  await notifyFamily(pool, found.id, {
+    kind: 'tribute.waiting',
+    message: `${body.authorName} shared a memory. It's waiting for approval.`,
+    link: manageLink(found.id, 'memories'),
+  }, { includeEditors: !found.tributes_owners_only });
   res.status(202).json(thankYou);
 });
 

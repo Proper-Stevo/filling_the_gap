@@ -107,7 +107,7 @@ export function ItemList({
   }
 
   async function remove(item: Record<string, any>) {
-    if (!window.confirm(`Remove "${summary(item).primary}"? This can't be undone.`)) return;
+    if (!window.confirm(`Remove "${summary(item).primary}"? It stays in History for 30 days, where an owner can restore it.`)) return;
     await family.deleteItem(memorialId, kind, item.id);
     await reload();
   }

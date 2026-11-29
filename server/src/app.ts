@@ -5,9 +5,12 @@ import { config } from './config';
 import { errorHandler, notFound } from './errors';
 import { approvalsRouter } from './routes/approvals';
 import { authRouter } from './routes/auth';
+import { historyRouter } from './routes/history';
+import { joinRouter } from './routes/join';
 import { mediaRouter } from './routes/media';
 import { invitationsRouter, membersRouter } from './routes/members';
 import { memorialsRouter } from './routes/memorials';
+import { notificationsRouter } from './routes/notifications';
 import { publicRouter, qrRedirectRouter } from './routes/public';
 import { storyRouter } from './routes/story';
 import { tributesRouter } from './routes/tributes';
@@ -29,11 +32,14 @@ export function createApp() {
   // Families
   app.use('/api/auth', authRouter);
   app.use('/api/invitations', invitationsRouter);
+  app.use('/api/notifications', notificationsRouter);
   app.use('/api/memorials/:id/approvals', approvalsRouter);
   app.use('/api/memorials/:id', membersRouter);
   app.use('/api/memorials/:id', storyRouter);
   app.use('/api/memorials/:id', mediaRouter);
   app.use('/api/memorials/:id', tributesRouter);
+  app.use('/api/memorials/:id', historyRouter);
+  app.use('/api/memorials/:id', joinRouter);
   app.use('/api/memorials', memorialsRouter);
 
   app.use((_req, _res, next) => next(notFound()));

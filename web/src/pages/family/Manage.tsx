@@ -9,8 +9,9 @@ import { FamilyLayout } from '../../components/FamilyLayout';
 import { yearOf } from '../../dates';
 import { colors, inscription } from '../../theme';
 import { statusLabel } from './Dashboard';
-import { DetailsTab } from './manage/Detailstab';
+import { DetailsTab } from './manage/DetailsTab';
 import { FamilyTab } from './manage/FamilyTab';
+import { HistoryTab } from './manage/HistoryTab';
 import { MemoriesTab } from './manage/MemoriesTab';
 import { PhotosTab } from './manage/PhotosTab';
 import { PublishTab } from './manage/PublishTab';
@@ -28,6 +29,7 @@ const TABS = [
   { key: 'memories', label: 'Memories' },
   { key: 'family', label: 'Family' },
   { key: 'publish', label: 'Publish and QR code' },
+  { key: 'history', label: 'History' },
 ] as const;
 
 // /family/m/:id — edit one memorial. Each section is a tab (?tab=story).
@@ -56,11 +58,20 @@ export function Manage() {
 
   // The underline under the open tab is measured from the tab widths. Re-measure
   // once the fonts have loaded and whenever a count badge appears or changes.
+  // On a phone, also slide the tab row so the open tab is in view (for example
+  // when a notification opens the History tab, the last one).
   const tabsRef = useRef<TabsActions>(null);
   useEffect(() => {
-    tabsRef.current?.updateIndicator();
-    document.fonts?.ready.then(() => tabsRef.current?.updateIndicator());
-  }, [tab, data?.pendingTributeCount, Boolean(data)]);
+    const settle = () => {
+      tabsRef.current?.updateIndicator();
+      tabsRef.current?.updateScrollButtons();
+      document
+        .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    settle();
+    document.fonts?.ready.then(settle);
+  }, [tab, data?.pendingTributeCount, data?.pendingJoinRequestCount, Boolean(data)]);
 
   if (error) {
     return (
@@ -126,8 +137,12 @@ export function Manage() {
               value={t.key}
               sx={{ textTransform: 'none', fontSize: '1rem', minHeight: 52 }}
               label={
-                t.key === 'memories' && data.pendingTributeCount > 0 ? (
-                  <Badge color="primary" badgeContent={data.pendingTributeCount} sx={{ mr: 1.5, '& .MuiBadge-badge': { right: -14 } }}>
+                (t.key === 'memories' && data.pendingTributeCount > 0) || (t.key === 'family' && data.pendingJoinRequestCount > 0) ? (
+                  <Badge
+                    color="primary"
+                    badgeContent={t.key === 'memories' ? data.pendingTributeCount : data.pendingJoinRequestCount}
+                    sx={{ mr: 1.5, '& .MuiBadge-badge': { right: -14 } }}
+                  >
                     {t.label}
                   </Badge>
                 ) : (
@@ -146,6 +161,7 @@ export function Manage() {
         {tab === 'memories' && <MemoriesTab {...props} />}
         {tab === 'family' && <FamilyTab {...props} />}
         {tab === 'publish' && <PublishTab {...props} />}
+        {tab === 'history' && <HistoryTab {...props} />}
       </Box>
     </FamilyLayout>
   );

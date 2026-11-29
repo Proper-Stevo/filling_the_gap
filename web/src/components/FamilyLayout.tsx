@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 import { Box, Button, Container, Link, Typography } from '@mui/material';
 import { useAuth } from '../auth';
+import { NotificationBell } from './NotificationBell';
 import { colors, inscription } from '../theme';
 
 // The frame around every family page: a slim top bar and a content area.
@@ -27,6 +28,7 @@ export function FamilyLayout({ children, width = 'md' }: { children: ReactNode; 
           </Link>
           {user && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <NotificationBell />
               <Typography sx={{ display: { xs: 'none', sm: 'block' }, color: 'text.secondary', fontSize: '1rem' }}>
                 {user.fullName}
               </Typography>

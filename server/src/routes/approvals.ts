@@ -4,7 +4,19 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth';
 import { audit, query, transaction } from '../db';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
+import { manageLink, nameOf, notifyFamily, notifyUsers } from '../notify';
 import { camel, camelAll, idParam } from '../util';
+
+// Plain-language description of a request, for notifications.
+async function describe(db: PoolClient, action: string, payload: any) {
+  switch (action) {
+    case 'delete_memorial': return 'take down the memorial';
+    case 'remove_owner': return `remove ${await nameOf(db, payload.userId)} as an owner`;
+    case 'transfer_ownership': return `hand ${await nameOf(db, payload.fromUserId)}'s owner role to ${await nameOf(db, payload.toUserId)}`;
+    case 'change_slug': return `change the page address to /m/${payload.newSlug}`;
+    default: return 'make a change';
+  }
+}
 
 // Big, permanent actions need BOTH owners to agree:
 //   delete_memorial     — take the memorial down
@@ -159,6 +171,13 @@ approvalsRouter.post('/', async (req, res) => {
       action: soleOwner ? `approval.executed.${body.action}` : `approval.requested.${body.action}`,
       targetType: 'approval', targetId: rows[0].id, details: payload,
     });
+    if (!soleOwner) {
+      await notifyFamily(db, memorialId, {
+        kind: 'approval.requested',
+        message: `${await nameOf(db, userId)} is asking you to agree to ${await describe(db, body.action, payload)}.`,
+        link: manageLink(memorialId, 'family'),
+      }, { except: userId });
+    }
     return rows[0];
   }).catch((err) => {
     if (err.code === '23505' && err.constraint === 'owner_approvals_one_pending') {
@@ -225,6 +244,11 @@ approvalsRouter.post('/:approvalId/approve', async (req, res) => {
       memorialId, userId, action: `approval.executed.${request.action}`,
       targetType: 'approval', targetId: approvalId, details: request.payload,
     });
+    await notifyUsers(db, memorialId, [request.requested_by], {
+      kind: 'approval.approved',
+      message: `${await nameOf(db, userId)} agreed to ${await describe(db, request.action, request.payload)}. It's done.`,
+      link: request.action === 'delete_memorial' ? '/family' : manageLink(memorialId),
+    });
     return rows[0];
   });
   res.json({ approval: camel(result) });
@@ -248,6 +272,11 @@ approvalsRouter.post('/:approvalId/reject', async (req, res) => {
       [approvalId, userId],
     );
     await audit(db, { memorialId, userId, action: `approval.rejected.${request.action}`, targetType: 'approval', targetId: approvalId });
+    await notifyUsers(db, memorialId, [request.requested_by], {
+      kind: 'approval.rejected',
+      message: `${await nameOf(db, userId)} did not agree to ${await describe(db, request.action, request.payload)}.`,
+      link: manageLink(memorialId, 'family'),
+    });
     return rows[0];
   });
   res.json({ approval: camel(result) });

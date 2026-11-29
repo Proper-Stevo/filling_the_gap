@@ -3,7 +3,21 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../auth';
 import { audit, pool, query, queryOne, transaction } from '../db';
 import { badRequest, notFound } from '../errors';
+import { manageLink, nameOf, notifyFamily } from '../notify';
 import { camel, camelAll, idParam, isoDate, optionalText } from '../util';
+import { saveVersion, type TargetType } from '../versions';
+
+// What each piece is called in messages: "the chapter “Growing up”"
+export function describeItem(kindName: string, row: Record<string, any>): string {
+  switch (kindName) {
+    case 'chapters': return `the chapter “${row.title}”`;
+    case 'timeline': return `the moment “${row.title}”`;
+    case 'facts': return `the fact “${row.label}”`;
+    case 'relationships': return `${row.person_name} from Family and friends`;
+    case 'media': return row.caption ? `the photo “${row.caption}”` : `a ${row.kind ?? 'photo'}`;
+    default: return 'an item';
+  }
+}
 
 // The life story is made of four kinds of pieces. They all work the same way:
 //   GET    /api/memorials/:id/<kind>            list
@@ -91,7 +105,7 @@ async function checkLinks(kindName: string, memorialId: string, data: Record<str
     throw badRequest('The end year cannot be before the start year');
   }
   if (kindName === 'timeline' && data.chapterId) {
-    const ok = await queryOne(`SELECT 1 FROM life_chapters WHERE id = $1 AND memorial_id = $2`, [data.chapterId, memorialId]);
+    const ok = await queryOne(`SELECT 1 FROM life_chapters WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL`, [data.chapterId, memorialId]);
     if (!ok) throw badRequest('That chapter is not part of this memorial');
   }
   if (kindName === 'relationships' && data.relatedMemorialId) {
@@ -122,7 +136,7 @@ for (const [kindName, kind] of Object.entries(kinds)) {
   storyRouter.get(base, async (req, res) => {
     const memorialId = idParam(req);
     await requireRole(memorialId, req.user!.id);
-    const rows = await query(`SELECT * FROM ${kind.table} WHERE memorial_id = $1 ORDER BY ${kind.orderBy}`, [memorialId]);
+    const rows = await query(`SELECT * FROM ${kind.table} WHERE memorial_id = $1 AND deleted_at IS NULL ORDER BY ${kind.orderBy}`, [memorialId]);
     res.json({ items: camelAll(rows) });
   });
 
@@ -167,17 +181,31 @@ for (const [kindName, kind] of Object.entries(kinds)) {
     await requireRole(memorialId, req.user!.id);
     const data = kind.schema.partial().parse(req.body);
 
-    const existing = await queryOne(`SELECT * FROM ${kind.table} WHERE id = $1 AND memorial_id = $2`, [itemId, memorialId]);
+    const existing = await queryOne(
+      `SELECT * FROM ${kind.table} WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL`,
+      [itemId, memorialId],
+    );
     if (!existing) throw notFound();
     await checkLinks(kindName, memorialId, { ...camel(existing), ...data });
 
     const { cols, values } = pick(kind, data);
     if (!cols.length) throw badRequest('Nothing to update');
-    const row = await queryOne(
-      `UPDATE ${kind.table} SET ${cols.map((c, i) => `${c} = $${i + 3}`).join(', ')}
-        WHERE id = $1 AND memorial_id = $2 RETURNING *`,
-      [itemId, memorialId, ...values],
-    );
+    const row = await transaction(async (db) => {
+      // Keep the earlier version so it can be restored from the History tab.
+      await saveVersion(db, {
+        memorialId,
+        targetType: kindName as TargetType,
+        before: existing,
+        changes: Object.fromEntries(cols.map((c, i) => [c, values[i]])),
+        userId: req.user!.id,
+      });
+      const { rows } = await db.query(
+        `UPDATE ${kind.table} SET ${cols.map((c, i) => `${c} = $${i + 3}`).join(', ')}
+          WHERE id = $1 AND memorial_id = $2 RETURNING *`,
+        [itemId, memorialId, ...values],
+      );
+      return rows[0];
+    });
     await audit(pool, { memorialId, userId: req.user!.id, action: `${kindName}.update`, targetType: kindName, targetId: itemId });
     res.json({ item: camel(row) });
   });
@@ -186,9 +214,22 @@ for (const [kindName, kind] of Object.entries(kinds)) {
     const memorialId = idParam(req);
     const itemId = idParam(req, 'itemId');
     await requireRole(memorialId, req.user!.id);
-    const row = await queryOne(`DELETE FROM ${kind.table} WHERE id = $1 AND memorial_id = $2 RETURNING id`, [itemId, memorialId]);
-    if (!row) throw notFound();
-    await audit(pool, { memorialId, userId: req.user!.id, action: `${kindName}.delete`, targetType: kindName, targetId: itemId });
+    // Not deleted for good: it goes to "recently removed" for 30 days, where an
+    // owner can restore it. The other owners are told.
+    await transaction(async (db) => {
+      const { rows } = await db.query(
+        `UPDATE ${kind.table} SET deleted_at = now(), deleted_by = $3
+          WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL RETURNING *`,
+        [itemId, memorialId, req.user!.id],
+      );
+      if (!rows[0]) throw notFound();
+      await audit(db, { memorialId, userId: req.user!.id, action: `${kindName}.delete`, targetType: kindName, targetId: itemId });
+      await notifyFamily(db, memorialId, {
+        kind: 'item.removed',
+        message: `${await nameOf(db, req.user!.id)} removed ${describeItem(kindName, rows[0])}. You can restore it for 30 days.`,
+        link: manageLink(memorialId, 'history'),
+      }, { except: req.user!.id });
+    });
     res.status(204).end();
   });
 }

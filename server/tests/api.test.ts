@@ -4,10 +4,9 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { AddressInfo } from 'node:net';
-import fs from 'node:fs';
-import path from 'node:path';
 import { createApp } from '../src/app';
 import { pool } from '../src/db';
+import { migrate } from '../src/migrations';
 
 let base = '';
 let server: ReturnType<ReturnType<typeof createApp>['listen']>;
@@ -32,10 +31,7 @@ const signUp = async (name: string, email: string) =>
   (await api('POST', '/api/auth/register', { email, password: 'correct horse battery', fullName: name })).body;
 
 before(async () => {
-  const exists = await pool.query(`SELECT to_regclass('public.memorials') AS t`);
-  if (!exists.rows[0].t) {
-    await pool.query(fs.readFileSync(path.resolve(__dirname, '../../database/schema.sql'), 'utf8'));
-  }
+  await migrate(pool);
   await pool.query(`TRUNCATE users, memorials, audit_log RESTART IDENTITY CASCADE`);
   server = createApp().listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Chip, IconButton, InputAdornment, MenuItem, Snackbar, TextField, Tooltip, Typography,
 } from '@mui/material';
 import ContentCopy from '@mui/icons-material/ContentCopy';
-import { ApiError, family, type Approval, type Invitation, type Member } from '../../../api';
+import { ApiError, family, type Approval, type Invitation, type JoinRequest, type Member } from '../../../api';
 import { useAuth } from '../../../auth';
 import { colors } from '../../../theme';
 import type { TabProps } from '../Manage';
@@ -28,6 +28,7 @@ export function FamilyTab({ data, reload }: TabProps) {
   const owners = data.members.filter((m) => m.role === 'owner');
   const [invites, setInvites] = useState<Invitation[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
   const [form, setForm] = useState({ email: '', role: 'editor', relationship: '' });
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
@@ -35,9 +36,10 @@ export function FamilyTab({ data, reload }: TabProps) {
 
   async function loadOwnerData() {
     if (!isOwner) return;
-    const [i, a] = await Promise.all([family.invitations(id), family.approvals(id)]);
+    const [i, a, j] = await Promise.all([family.invitations(id), family.approvals(id), family.joinRequests(id)]);
     setInvites(i.invitations);
     setApprovals(a.approvals.filter((x) => x.status === 'pending'));
+    setJoinRequests(j.requests);
   }
 
   useEffect(() => {
@@ -121,6 +123,35 @@ export function FamilyTab({ data, reload }: TabProps) {
               </Alert>
             );
           })}
+        </Box>
+      )}
+
+      {/* People asking to join */}
+      {isOwner && joinRequests.length > 0 && (
+        <Box component="section" sx={{ mb: 6 }}>
+          <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>Asking to help</Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+            They found this memorial when they tried to create one for the same person. If you add them, they join as an editor.
+          </Typography>
+          {joinRequests.map((j) => (
+            <Box key={j.id} sx={{ py: 2, borderTop: `1px solid ${colors.mist}` }}>
+              <Typography sx={{ fontWeight: 600 }}>
+                {j.fullName}{j.relationship ? `, ${j.relationship}` : ''}
+              </Typography>
+              <Typography variant="body2" sx={{ color: 'text.secondary' }}>{j.email}</Typography>
+              {j.message && <Typography sx={{ mt: 1, whiteSpace: 'pre-line' }}>“{j.message}”</Typography>}
+              <Box sx={{ display: 'flex', gap: 1, mt: 1.5 }}>
+                <Button size="small" variant="contained" onClick={() => run(() => family.decideJoin(id, j.id, 'approve'), `${j.fullName} was added as an editor`)}>
+                  Add as editor
+                </Button>
+                <Button size="small" color="inherit" onClick={() => {
+                  if (window.confirm(`Decline ${j.fullName}'s request? They will be told.`)) run(() => family.decideJoin(id, j.id, 'decline'), 'Request declined');
+                }}>
+                  Decline
+                </Button>
+              </Box>
+            </Box>
+          ))}
         </Box>
       )}
 

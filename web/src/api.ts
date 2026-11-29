@@ -181,6 +181,7 @@ export interface MemorialRecord extends PublicMemorial {
   status: 'draft' | 'published' | 'archived';
   visibility: 'public' | 'unlisted' | 'private';
   coverMediaId: string | null;
+  tributesOwnersOnly: boolean;
 }
 
 export interface Member {
@@ -222,8 +223,67 @@ export interface ManageData extends Omit<LifeStory, 'memorial'> {
   members: Member[];
   pendingTributeCount: number;
   pendingApprovals: Approval[];
+  pendingJoinRequestCount: number;
   visits: { total: number; fromQr: number; last30Days: number };
   links: { page: string; qr: string };
+}
+
+export interface AppNotification {
+  id: number;
+  kind: string;
+  message: string;
+  link: string | null;
+  readAt: string | null;
+  createdAt: string;
+  memorialName: string | null;
+}
+
+// Things that can be removed and restored, and things with earlier versions
+export type RemovableKind = 'chapters' | 'timeline' | 'facts' | 'relationships' | 'media';
+export type VersionTarget = 'memorial' | RemovableKind;
+
+export interface Version {
+  id: number;
+  targetType: VersionTarget;
+  targetId: string;
+  title: string;
+  changedFields: string[];
+  before: Record<string, unknown>;
+  now: Record<string, unknown> | null;
+  targetRemoved: boolean;
+  changedByName: string | null;
+  createdAt: string;
+}
+
+export interface RemovedItem {
+  kind: RemovableKind;
+  id: string;
+  title: string;
+  detail: string | null;
+  thumbnailUrl: string | null;
+  deletedAt: string;
+  deletedByName: string | null;
+  purgeAt: string;
+}
+
+export interface JoinRequest {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  relationship: string | null;
+  message: string | null;
+  createdAt: string;
+}
+
+export interface SimilarMemorial {
+  id: string;
+  firstName: string;
+  lastName: string;
+  birthDate: string | null;
+  deathDate: string | null;
+  cemeteryName: string | null;
+  alreadyAsked: boolean;
 }
 
 // The four kinds of story pieces share the same routes on the server.
@@ -299,6 +359,29 @@ export const family = {
     request<{ approval: Approval; message: string }>('POST', `/memorials/${id}/approvals`, b),
   decideApproval: (id: string, approvalId: string, decision: 'approve' | 'reject' | 'cancel') =>
     request<{ approval: Approval }>('POST', `/memorials/${id}/approvals/${approvalId}/${decision}`),
+
+  // The bell
+  notifications: () => request<{ notifications: AppNotification[]; unread: number }>('GET', '/notifications'),
+  markRead: (ids?: number[]) => request<null>('POST', '/notifications/read', { ids }),
+
+  // History: earlier versions and recently removed
+  history: (id: string) =>
+    request<{ versions: Version[]; removed: RemovedItem[]; keepDays: number }>('GET', `/memorials/${id}/history`),
+  restoreVersion: (id: string, versionId: number) =>
+    request<{ ok: true }>('POST', `/memorials/${id}/history/versions/${versionId}/restore`),
+  restoreRemoved: (id: string, kind: RemovableKind, itemId: string) =>
+    request<{ ok: true }>('POST', `/memorials/${id}/history/removed/${kind}/${itemId}/restore`),
+
+  // Joining a memorial that already exists
+  similar: (q: { firstName: string; lastName: string; birthDate?: string; deathDate?: string }) =>
+    request<{ matches: SimilarMemorial[] }>('GET', `/memorials/similar?${new URLSearchParams({
+      firstName: q.firstName, lastName: q.lastName, birthDate: q.birthDate ?? '', deathDate: q.deathDate ?? '',
+    })}`),
+  askToJoin: (id: string, b: { relationship?: string; message?: string }) =>
+    request<{ message: string }>('POST', `/memorials/${id}/join-requests`, b),
+  joinRequests: (id: string) => request<{ requests: JoinRequest[] }>('GET', `/memorials/${id}/join-requests`),
+  decideJoin: (id: string, reqId: string, decision: 'approve' | 'decline') =>
+    request<{ ok: true }>('POST', `/memorials/${id}/join-requests/${reqId}/${decision}`),
 };
 
 export const api = {

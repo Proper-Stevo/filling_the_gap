@@ -5,8 +5,10 @@ import { requireAuth, requireRole } from '../auth';
 import { uploadsEnabled } from '../config';
 import { audit, pool, query, queryOne, transaction } from '../db';
 import { badRequest, HttpError, notFound } from '../errors';
-import { deleteObject, mediaUrl, signedUploadUrl } from '../storage';
+import { manageLink, nameOf, notifyFamily } from '../notify';
+import { mediaUrl, signedUploadUrl } from '../storage';
 import { camel, idParam, isoDate, optionalText } from '../util';
+import { saveVersion } from '../versions';
 
 // How uploading works:
 //   1. The website asks for an upload link:   POST /media/upload-url
@@ -160,11 +162,23 @@ mediaRouter.patch('/media/:mediaId', async (req, res) => {
     }
   }
   if (!cols.length) throw badRequest('Nothing to update');
-  const row = await queryOne(
-    `UPDATE media SET ${cols.map((c, i) => `${c} = $${i + 3}`).join(', ')}
-      WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL RETURNING *`,
-    [mediaId, memorialId, ...values],
-  );
+  const row = await transaction(async (db) => {
+    const { rows: [before] } = await db.query(
+      `SELECT * FROM media WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL`, [mediaId, memorialId]);
+    if (!before) return null;
+    // Keep the earlier caption/date so it can be restored from the History tab.
+    await saveVersion(db, {
+      memorialId, targetType: 'media', before,
+      changes: Object.fromEntries(cols.map((c, i) => [c, values[i]])),
+      userId: req.user!.id,
+    });
+    const { rows } = await db.query(
+      `UPDATE media SET ${cols.map((c, i) => `${c} = $${i + 3}`).join(', ')}
+        WHERE id = $1 AND memorial_id = $2 RETURNING *`,
+      [mediaId, memorialId, ...values],
+    );
+    return rows[0];
+  });
   if (!row) throw notFound('Photo or video not found');
   res.json({ media: out(row) });
 });
@@ -175,20 +189,23 @@ mediaRouter.delete('/media/:mediaId', async (req, res) => {
   const mediaId = idParam(req, 'mediaId');
   await requireRole(memorialId, req.user!.id);
 
-  const row = await transaction(async (db) => {
+  // Goes to "recently removed" for 30 days, where an owner can restore it.
+  // The file itself stays in storage until then; the daily clean-up deletes it.
+  await transaction(async (db) => {
     const { rows } = await db.query(
-      `UPDATE media SET deleted_at = now() WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL RETURNING *`,
-      [mediaId, memorialId],
+      `UPDATE media SET deleted_at = now(), deleted_by = $3
+        WHERE id = $1 AND memorial_id = $2 AND deleted_at IS NULL RETURNING *`,
+      [mediaId, memorialId, req.user!.id],
     );
     if (!rows[0]) throw notFound('Photo or video not found');
     await db.query(`UPDATE memorials SET cover_media_id = NULL WHERE id = $1 AND cover_media_id = $2`, [memorialId, mediaId]);
     await audit(db, { memorialId, userId: req.user!.id, action: 'media.delete', targetType: 'media', targetId: mediaId });
-    return rows[0];
+    const what = rows[0].caption ? `the ${rows[0].kind} “${rows[0].caption}”` : `a ${rows[0].kind}`;
+    await notifyFamily(db, memorialId, {
+      kind: 'item.removed',
+      message: `${await nameOf(db, req.user!.id)} removed ${what}. You can restore it for 30 days.`,
+      link: manageLink(memorialId, 'history'),
+    }, { except: req.user!.id });
   });
-
-  // Remove the file from storage too. If this fails the row is already hidden,
-  // so log it and move on.
-  deleteObject(row.storage_key).catch((err) => console.error('Could not delete stored file', row.storage_key, err));
-  if (row.thumbnail_key) deleteObject(row.thumbnail_key).catch(() => {});
   res.status(204).end();
 });
