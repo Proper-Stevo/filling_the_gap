@@ -1,12 +1,14 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
-import { Alert, Box, Button, Container, Link, Skeleton, Snackbar, Typography } from '@mui/material';
+import { Alert, Box, Button, Container, Link, Skeleton, Typography } from '@mui/material';
 import IosShare from '@mui/icons-material/IosShare';
 import Place from '@mui/icons-material/Place';
+import QrCode2 from '@mui/icons-material/QrCode2';
 import { api, ApiError, type LifeStory } from '../api';
 import { Gallery } from '../components/Gallery';
 import { Guestbook } from '../components/Guestbook';
 import { fullName, Headstone } from '../components/Headstone';
+import { ShareDialog } from '../components/ShareDialog';
 import { Timeline } from '../components/Timeline';
 import { yearOf } from '../dates';
 import { colors } from '../theme';
@@ -68,36 +70,27 @@ export function LifePage() {
 // The life page layout itself. Used for visitors, and for the family's
 // preview (preview=true hides the memory form and the share button).
 export function LifeStoryView({ story, preview = false }: { story: LifeStory; preview?: boolean }) {
-  const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const m = story.memorial;
+  const years = [yearOf(m.birthDate), yearOf(m.deathDate)].filter(Boolean).join('–');
 
   useEffect(() => {
-    const m = story.memorial;
-    const years = [yearOf(m.birthDate), yearOf(m.deathDate)].filter(Boolean).join('–');
     document.title = `${preview ? 'Preview: ' : ''}${fullName(m)}${years ? ` (${years})` : ''}`;
-  }, [story, preview]);
+  }, [m, years, preview]);
 
-  const m = story.memorial;
   const directions = mapsLink(m);
   const hasMedia = story.media.length > 0;
 
-  async function share() {
-    const url = `${window.location.origin}/m/${m.slug}`;
-    const title = document.title;
-    if (navigator.share) {
-      try {
-        await navigator.share({ title, url });
-      } catch {
-        /* closed the share sheet */
-      }
-    } else {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-    }
-  }
-
   return (
     <Box component="main">
-      <Headstone m={m} />
+      <Headstone m={m}>
+        {/* Not in the family's preview: a draft has no public QR code yet */}
+        {!preview && (
+          <Button variant="outlined" startIcon={<QrCode2 />} onClick={() => setSharing(true)}>
+            Share or show QR code
+          </Button>
+        )}
+      </Headstone>
 
       <Container maxWidth="md" sx={{ pb: 10 }}>
         <Box sx={{ maxWidth: 680, mx: 'auto' }}>
@@ -221,7 +214,7 @@ export function LifeStoryView({ story, preview = false }: { story: LifeStory; pr
             }}
           >
             {!preview ? (
-              <Button onClick={share} startIcon={<IosShare />} variant="text">
+              <Button onClick={() => setSharing(true)} startIcon={<IosShare />} variant="text">
                 Share this page
               </Button>
             ) : <span />}
@@ -232,7 +225,9 @@ export function LifeStoryView({ story, preview = false }: { story: LifeStory; pr
         </Box>
       </Container>
 
-      <Snackbar open={copied} autoHideDuration={3000} onClose={() => setCopied(false)} message="Link copied" />
+      {!preview && (
+        <ShareDialog open={sharing} onClose={() => setSharing(false)} slug={m.slug} name={fullName(m)} years={years} />
+      )}
     </Box>
   );
 }

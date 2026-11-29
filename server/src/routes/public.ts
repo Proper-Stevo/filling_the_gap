@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import QRCode from 'qrcode';
 import { z } from 'zod';
 import { config } from '../config';
 import { query, queryOne } from '../db';
@@ -31,6 +32,24 @@ publicRouter.get('/memorials/:slug', async (req, res) => {
     .catch((err) => console.error('Could not record visit', err));
 
   res.json(toPublic(story!));
+});
+
+// GET /api/public/memorials/:slug/qr.png  (or qr.svg) — the page's QR code,
+// for visitors to show on screen, save or share. Same code the family downloads.
+publicRouter.get('/memorials/:slug/qr.:format', async (req, res) => {
+  const row = await queryOne(`SELECT short_code, slug FROM public_memorials WHERE slug = $1`, [req.params.slug]);
+  if (!row) throw notFound('This memorial is not available');
+  const target = `${config.appUrl}/q/${row.short_code}`;
+  const options = { errorCorrectionLevel: 'H' as const, margin: 2 };
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  if (req.params.format === 'svg') {
+    res.type('image/svg+xml').send(await QRCode.toString(target, { ...options, type: 'svg' }));
+  } else {
+    const size = Math.min(Math.max(Number(req.query.size) || 1024, 128), 2048);
+    res.type('image/png')
+      .setHeader('Content-Disposition', `inline; filename="${row.slug}-qr-code.png"`)
+      .send(await QRCode.toBuffer(target, { ...options, width: size }));
+  }
 });
 
 // GET /api/public/qr/:code  — turn a QR short code into the page address

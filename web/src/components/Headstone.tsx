@@ -62,7 +62,7 @@ function lifeLine(label: string, date: string | null, place: string | null) {
   return [label, date && formatDate(date), place && `in ${place}`].filter(Boolean).join(' ');
 }
 
-export function Headstone({ m }: { m: PublicMemorial }) {
+export function Headstone({ m, children }: { m: PublicMemorial; children?: React.ReactNode }) {
   const born = yearOf(m.birthDate);
   const died = yearOf(m.deathDate);
   const years = yearsLived(m.birthDate, m.deathDate);
@@ -151,6 +151,9 @@ export function Headstone({ m }: { m: PublicMemorial }) {
           {m.epitaph}
         </Typography>
       )}
+
+      {/* Anything the page puts here (the Share button) sits under the dates */}
+      {children && <Box sx={{ mt: 4 }}>{children}</Box>}
 
       {/* The dash turns and carries on down the page, into their story */}
       <Box aria-hidden sx={{ width: 3, height: 56, bgcolor: colors.bronze, mx: 'auto', mt: 5, borderRadius: 2, opacity: 0.6 }} />
