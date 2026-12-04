@@ -8,7 +8,7 @@ import { manageLink, nameOf, notifyFamily, notifyUsers } from '../notify';
 import { camel, camelAll, idParam } from '../util';
 
 // Plain-language description of a request, for notifications.
-async function describe(db: PoolClient, action: string, payload: any) {
+export async function describe(db: Pick<PoolClient, 'query'>, action: string, payload: any) {
   switch (action) {
     case 'delete_memorial': return 'take down the memorial';
     case 'remove_owner': return `remove ${await nameOf(db, payload.userId)} as an owner`;
@@ -60,7 +60,7 @@ async function roleOf(db: PoolClient, memorialId: string, userId: string) {
 }
 
 // Checks a request still makes sense (people can change while it waits).
-async function validate(db: PoolClient, memorialId: string, action: string, payload: any) {
+export async function validate(db: PoolClient, memorialId: string, action: string, payload: any) {
   if (action === 'remove_owner') {
     if ((await roleOf(db, memorialId, payload.userId)) !== 'owner') {
       throw badRequest('That person is not an owner of this memorial');
@@ -81,7 +81,7 @@ async function validate(db: PoolClient, memorialId: string, action: string, payl
 }
 
 // Carries out an approved action.
-async function execute(db: PoolClient, memorialId: string, action: string, payload: any) {
+export async function execute(db: PoolClient, memorialId: string, action: string, payload: any) {
   switch (action) {
     case 'delete_memorial':
       // Soft delete: hidden right away, data kept for a grace period in case of mistakes.

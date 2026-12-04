@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { config } from './config';
 import { errorHandler, notFound } from './errors';
+import { adminRouter } from './routes/admin';
 import { approvalsRouter } from './routes/approvals';
 import { authRouter } from './routes/auth';
 import { historyRouter } from './routes/history';
@@ -13,6 +14,7 @@ import { memorialsRouter } from './routes/memorials';
 import { notificationsRouter } from './routes/notifications';
 import { publicRouter, qrRedirectRouter } from './routes/public';
 import { storyRouter } from './routes/story';
+import { casesRouter, memorialSupportRouter, reportRouter } from './routes/support';
 import { tributesRouter } from './routes/tributes';
 
 export function createApp() {
@@ -27,6 +29,7 @@ export function createApp() {
 
   // Visitors
   app.use('/api/public', publicRouter);
+  app.use('/api/public', reportRouter);
   app.use(qrRedirectRouter);
 
   // Families
@@ -40,7 +43,12 @@ export function createApp() {
   app.use('/api/memorials/:id', tributesRouter);
   app.use('/api/memorials/:id', historyRouter);
   app.use('/api/memorials/:id', joinRouter);
+  app.use('/api/memorials/:id', memorialSupportRouter);
+  app.use('/api/cases', casesRouter);
   app.use('/api/memorials', memorialsRouter);
+
+  // Site support
+  app.use('/api/admin', adminRouter);
 
   app.use((_req, _res, next) => next(notFound()));
   app.use(errorHandler);

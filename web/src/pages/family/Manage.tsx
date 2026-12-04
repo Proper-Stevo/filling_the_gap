@@ -9,7 +9,7 @@ import { FamilyLayout } from '../../components/FamilyLayout';
 import { yearOf } from '../../dates';
 import { colors, inscription } from '../../theme';
 import { statusLabel } from './Dashboard';
-import { DetailsTab } from './manage/DetailsTab';
+import { DetailsTab } from './manage/Detailstab';
 import { FamilyTab } from './manage/FamilyTab';
 import { HistoryTab } from './manage/HistoryTab';
 import { MemoriesTab } from './manage/MemoriesTab';

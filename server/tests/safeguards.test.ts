@@ -49,7 +49,9 @@ describe('Family safeguards', () => {
 
   test('upgrade system: every migration recorded once', async () => {
     const { rows } = await pool.query(`SELECT name FROM schema_migrations ORDER BY name`);
-    assert.deepEqual(rows.map((r) => r.name), ['002_family_safeguards.sql']);
+    const names = rows.map((r) => r.name);
+    assert.ok(names.includes('002_family_safeguards.sql'));
+    assert.equal(new Set(names).size, names.length, 'no migration ran twice');
   });
 
   test('setup: two owners and an editor', async () => {

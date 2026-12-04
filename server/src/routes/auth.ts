@@ -21,14 +21,14 @@ authRouter.post('/register', async (req, res) => {
   if (existing) throw conflict('An account with that email already exists');
 
   const user = await queryOne(
-    `INSERT INTO users (email, password_hash, full_name, phone)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO users (email, password_hash, full_name, phone, last_login_at)
+     VALUES ($1, $2, $3, $4, now())
      RETURNING id, email, full_name`,
     [body.email, await hashPassword(body.password), body.fullName, body.phone ?? null],
   );
   res.status(201).json({
     token: signToken(user.id),
-    user: { id: user.id, email: user.email, fullName: user.full_name },
+    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: null },
   });
 });
 
@@ -41,7 +41,7 @@ const loginSchema = z.object({
 authRouter.post('/login', async (req, res) => {
   const body = loginSchema.parse(req.body);
   const user = await queryOne(
-    `SELECT id, email, full_name, password_hash
+    `SELECT id, email, full_name, password_hash, site_role
        FROM users WHERE email = $1 AND deleted_at IS NULL`,
     [body.email],
   );
@@ -52,7 +52,7 @@ authRouter.post('/login', async (req, res) => {
   await query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [user.id]);
   res.json({
     token: signToken(user.id),
-    user: { id: user.id, email: user.email, fullName: user.full_name },
+    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role },
   });
 });
 
