@@ -125,10 +125,10 @@ export const session = {
   },
 };
 // Called when the server says the login has expired (set by auth.tsx).
-let onSignedOut: () => void = () => {};
+let onSignedOut: () => void = () => { };
 export const whenSignedOut = (fn: () => void) => { onSignedOut = fn; };
 
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
+export async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const token = session.get();
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -144,7 +144,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await send(method, path, body);
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.status === 401 && session.get()) {
@@ -162,7 +162,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 // ---------- family side types ----------
 
 export type Role = 'owner' | 'editor';
-export interface User { id: string; email: string; fullName: string }
+// siteRole is set only for site support (the admin, later a support team).
+export interface User { id: string; email: string; fullName: string; siteRole: 'admin' | 'support' | null }
 
 export interface MyMemorial {
   id: string;
@@ -182,6 +183,8 @@ export interface MemorialRecord extends PublicMemorial {
   visibility: 'public' | 'unlisted' | 'private';
   coverMediaId: string | null;
   tributesOwnersOnly: boolean;
+  hiddenAt: string | null;      // set while site support has the page hidden
+  hiddenReason: string | null;
 }
 
 export interface Member {

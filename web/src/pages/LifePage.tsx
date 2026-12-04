@@ -8,6 +8,7 @@ import { api, ApiError, type LifeStory } from '../api';
 import { Gallery } from '../components/Gallery';
 import { Guestbook } from '../components/Guestbook';
 import { fullName, Headstone } from '../components/Headstone';
+import { ReportDialog } from '../components/ReportDialog';
 import { ShareDialog } from '../components/ShareDialog';
 import { Timeline } from '../components/Timeline';
 import { yearOf } from '../dates';
@@ -71,6 +72,7 @@ export function LifePage() {
 // preview (preview=true hides the memory form and the share button).
 export function LifeStoryView({ story, preview = false }: { story: LifeStory; preview?: boolean }) {
   const [sharing, setSharing] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const m = story.memorial;
   const years = [yearOf(m.birthDate), yearOf(m.deathDate)].filter(Boolean).join('–');
 
@@ -222,11 +224,24 @@ export function LifeStoryView({ story, preview = false }: { story: LifeStory; pr
               Filling in the Dash
             </Link>
           </Box>
+          {!preview && (
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: { xs: 1, sm: 3 }, mt: 2, mb: 2 }}>
+              <Link component={RouterLink} to={`/family/claim/${m.slug}`} sx={{ color: 'text.secondary', fontWeight: 400, fontSize: '.95rem' }}>
+                Family? Ask to help look after this page
+              </Link>
+              <Link component="button" type="button" onClick={() => setReporting(true)} sx={{ color: 'text.secondary', fontWeight: 400, fontSize: '.95rem' }}>
+                Report this page
+              </Link>
+            </Box>
+          )}
         </Box>
       </Container>
 
       {!preview && (
-        <ShareDialog open={sharing} onClose={() => setSharing(false)} slug={m.slug} name={fullName(m)} years={years} />
+        <>
+          <ShareDialog open={sharing} onClose={() => setSharing(false)} slug={m.slug} name={fullName(m)} years={years} />
+          <ReportDialog open={reporting} onClose={() => setReporting(false)} slug={m.slug} name={fullName(m)} />
+        </>
       )}
     </Box>
   );

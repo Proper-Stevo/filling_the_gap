@@ -28,6 +28,11 @@ export function FamilyLayout({ children, width = 'md' }: { children: ReactNode; 
           </Link>
           {user && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              {user.siteRole && (
+                <Button component={RouterLink} to="/admin" size="small" color="inherit" sx={{ fontWeight: 600 }}>
+                  Support
+                </Button>
+              )}
               <NotificationBell />
               <Typography sx={{ display: { xs: 'none', sm: 'block' }, color: 'text.secondary', fontSize: '1rem' }}>
                 {user.fullName}
