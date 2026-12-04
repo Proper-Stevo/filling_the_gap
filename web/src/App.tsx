@@ -1,6 +1,9 @@
 import { Route, Routes } from 'react-router';
 import { AuthProvider, RequireAuth } from './auth';
+import { CaseDetail } from './pages/admin/CaseDetail';
+import { Cases, RequireStaff } from './pages/admin/Cases';
 import { AcceptInvite } from './pages/family/AcceptInvite';
+import { Claim } from './pages/family/Claim';
 import { Dashboard } from './pages/family/Dashboard';
 import { Manage } from './pages/family/Manage';
 import { NewMemorial } from './pages/family/NewMemorial';
@@ -25,6 +28,11 @@ import { SignIn } from './pages/SignIn';
 //   /family/m/:id              edit a memorial
 //   /family/m/:id/preview      see it the way visitors will
 //   /invite/:token             accept an invitation
+//   /family/claim/:slug        a relative asks to help look after a memorial
+//
+// Site support (the admin):
+//   /admin                     the queue of support cases
+//   /admin/cases/:caseId       one case
 export function App() {
   return (
     <AuthProvider>
@@ -40,6 +48,10 @@ export function App() {
         <Route path="/family/new" element={<RequireAuth><NewMemorial /></RequireAuth>} />
         <Route path="/family/m/:id" element={<RequireAuth><Manage /></RequireAuth>} />
         <Route path="/family/m/:id/preview" element={<RequireAuth><Preview /></RequireAuth>} />
+        <Route path="/family/claim/:slug" element={<RequireAuth><Claim /></RequireAuth>} />
+
+        <Route path="/admin" element={<RequireStaff><Cases /></RequireStaff>} />
+        <Route path="/admin/cases/:caseId" element={<RequireStaff><CaseDetail /></RequireStaff>} />
 
         <Route path="*" element={<NotFound />} />
       </Routes>

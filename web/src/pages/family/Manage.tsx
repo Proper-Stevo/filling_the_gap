@@ -9,7 +9,7 @@ import { FamilyLayout } from '../../components/FamilyLayout';
 import { yearOf } from '../../dates';
 import { colors, inscription } from '../../theme';
 import { statusLabel } from './Dashboard';
-import { DetailsTab } from './manage/Detailstab';
+import { DetailsTab } from './manage/DetailsTab';
 import { FamilyTab } from './manage/FamilyTab';
 import { HistoryTab } from './manage/HistoryTab';
 import { MemoriesTab } from './manage/MemoriesTab';
@@ -115,6 +115,13 @@ export function Manage() {
           Preview
         </Button>
       </Box>
+
+      {m.hiddenAt && (
+        <Alert severity="error" sx={{ mt: 3 }}>
+          Site support has hidden this memorial from visitors while they look into a concern
+          {m.hiddenReason ? `: ${m.hiddenReason}` : '.'} You can keep editing. It comes back once the review is finished.
+        </Alert>
+      )}
 
       {data.pendingApprovals.length > 0 && data.myRole === 'owner' && (
         <Alert severity="warning" sx={{ mt: 3 }} action={<Button color="inherit" onClick={() => setParams({ tab: 'family' })}>Review</Button>}>

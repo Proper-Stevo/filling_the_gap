@@ -1,12 +1,24 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, IconButton, InputAdornment, MenuItem, Snackbar, TextField, Tooltip, Typography,
+  Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, MenuItem, Snackbar,
+  TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import ContentCopy from '@mui/icons-material/ContentCopy';
 import { ApiError, family, type Approval, type Invitation, type JoinRequest, type Member } from '../../../api';
 import { useAuth } from '../../../auth';
+import { SupportRequestForm } from '../../../components/SupportRequestForm';
+import { timeAgo } from '../../../dates';
+import { support, type Succession } from '../../../supportApi';
 import { colors } from '../../../theme';
 import type { TabProps } from '../Manage';
+
+// Asking site support to step in, from this tab.
+type Help =
+  | { kind: 'co_owner'; aboutUserId: string; aboutName: string; approvalId?: string }
+  | { kind: 'successor'; aboutUserId: string; aboutName: string };
+
+const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 // Who helps look after this memorial: the two owners and any editors,
 // invitations, and requests that need both owners to agree.
@@ -33,6 +45,14 @@ export function FamilyTab({ data, reload }: TabProps) {
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [succession, setSuccession] = useState<Succession | null>(null);
+  const [help, setHelp] = useState<Help | null>(null);
+  const [helpSent, setHelpSent] = useState('');
+  const theme = useTheme();
+  const phone = useMediaQuery(theme.breakpoints.down('sm'));
+  const otherOwner = owners.find((o) => o.userId !== user?.id);
+
+  const loadSuccession = () => support.succession(id).then(setSuccession).catch(() => {});
 
   async function loadOwnerData() {
     if (!isOwner) return;
@@ -44,6 +64,7 @@ export function FamilyTab({ data, reload }: TabProps) {
 
   useEffect(() => {
     loadOwnerData();
+    loadSuccession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, isOwner]);
 
@@ -51,7 +72,7 @@ export function FamilyTab({ data, reload }: TabProps) {
     setError('');
     try {
       await action();
-      await Promise.all([reload(), loadOwnerData()]);
+      await Promise.all([reload(), loadOwnerData(), loadSuccession()]);
       if (done) setNotice(done);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'That did not work. Please try again.');
@@ -85,6 +106,25 @@ export function FamilyTab({ data, reload }: TabProps) {
     <Box sx={{ maxWidth: 760 }}>
       {error && <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>{error}</Alert>}
 
+      {/* Owners who named me as their backup */}
+      {succession?.namedMe.map((n) => (
+        <Alert key={n.ownerId} severity="info" sx={{ mb: 3, '& .MuiAlert-message': { width: '100%' } }}>
+          <Typography sx={{ fontWeight: 600 }}>{n.ownerName} named you as their backup</Typography>
+          <Typography variant="body2">
+            If {n.ownerName} passes away or can no longer be reached, you can ask site support to hand their owner role to you.
+            {n.lastLoginAt ? ` Last active ${timeAgo(n.lastLoginAt)}.` : ''}
+          </Typography>
+          {n.caseOpen ? (
+            <Typography variant="body2" sx={{ mt: 1, fontWeight: 600 }}>Your request is with site support.</Typography>
+          ) : (
+            <Button size="small" variant="outlined" color="inherit" sx={{ mt: 1.5 }}
+              onClick={() => setHelp({ kind: 'successor', aboutUserId: n.ownerId, aboutName: n.ownerName })}>
+              Ask support to hand it over
+            </Button>
+          )}
+        </Alert>
+      ))}
+
       {/* Requests waiting on an owner */}
       {isOwner && approvals.length > 0 && (
         <Box component="section" sx={{ mb: 6 }}>
@@ -100,10 +140,15 @@ export function FamilyTab({ data, reload }: TabProps) {
                 <Box sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
                   {mine ? (
                     <>
-                      <Typography variant="body2" sx={{ alignSelf: 'center', mr: 1 }}>Waiting for the other owner.</Typography>
+                      <Typography variant="body2" sx={{ alignSelf: 'center', mr: 1 }}>Waiting for the other owner since {timeAgo(a.requestedAt)}.</Typography>
                       <Button size="small" color="inherit" variant="outlined" onClick={() => run(() => family.decideApproval(id, a.id, 'cancel'), 'Request withdrawn')}>
                         Withdraw request
                       </Button>
+                      {otherOwner && Date.now() - new Date(a.requestedAt).getTime() > WEEK && (
+                        <Button size="small" color="inherit" onClick={() => setHelp({ kind: 'co_owner', aboutUserId: otherOwner.userId, aboutName: otherOwner.fullName, approvalId: a.id })}>
+                          No answer? Ask site support
+                        </Button>
+                      )}
                     </>
                   ) : (
                     <>
@@ -228,6 +273,55 @@ export function FamilyTab({ data, reload }: TabProps) {
         )}
       </Box>
 
+      {/* My backup */}
+      {isOwner && succession && (
+        <Box component="section" sx={{ mb: 6 }}>
+          <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>Your backup</Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+            Choose someone who can take over your owner role if you pass away or can't be reached. They would ask site support,
+            and you'd be told first.
+          </Typography>
+          {data.members.filter((m) => m.userId !== user?.id).length === 0 ? (
+            <Typography sx={{ color: 'text.secondary' }}>Invite someone first. Your backup must already help with this memorial.</Typography>
+          ) : (
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+              <TextField
+                select
+                size="small"
+                label="My backup"
+                value={succession.mySuccessor?.userId ?? ''}
+                sx={{ minWidth: 240 }}
+                onChange={(e) => {
+                  const to = data.members.find((m) => m.userId === e.target.value);
+                  if (to) run(() => support.setSuccessor(id, to.userId), `${to.fullName} is your backup`);
+                }}
+              >
+                {data.members.filter((m) => m.userId !== user?.id).map((m) => (
+                  <MenuItem key={m.userId} value={m.userId}>{m.fullName}</MenuItem>
+                ))}
+              </TextField>
+              {succession.mySuccessor && (
+                <Button size="small" color="inherit" onClick={() => run(() => support.clearSuccessor(id), 'Backup removed')}>Remove</Button>
+              )}
+            </Box>
+          )}
+        </Box>
+      )}
+
+      {/* Can't agree with the other owner */}
+      {isOwner && otherOwner && (
+        <Box component="section" sx={{ mb: 6 }}>
+          <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>Can't reach agreement?</Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+            If {otherOwner.fullName} has stopped answering or is blocking every decision, site support can review it and step in.
+            They'll be told you asked.
+          </Typography>
+          <Button variant="outlined" size="small" onClick={() => setHelp({ kind: 'co_owner', aboutUserId: otherOwner.userId, aboutName: otherOwner.fullName })}>
+            Ask site support
+          </Button>
+        </Box>
+      )}
+
       {/* Invite */}
       {isOwner && (
         <Box component="section" sx={{ mb: 6 }}>
@@ -288,6 +382,34 @@ export function FamilyTab({ data, reload }: TabProps) {
           </Button>
         </Box>
       )}
+
+      <Dialog open={help !== null} onClose={() => { setHelp(null); setHelpSent(''); }} fullWidth maxWidth="sm" fullScreen={phone}>
+        <DialogTitle>{help?.kind === 'successor' ? `Take over for ${help.aboutName}` : `Ask support about ${help?.aboutName}`}</DialogTitle>
+        <DialogContent sx={{ pt: '4px !important' }}>
+          {helpSent ? (
+            <>
+              <Alert severity="success" sx={{ mb: 2 }}>{helpSent}</Alert>
+              <Button variant="contained" onClick={() => { setHelp(null); setHelpSent(''); loadSuccession(); }}>Done</Button>
+            </>
+          ) : help && (
+            <SupportRequestForm
+              memorialId={id}
+              kind={help.kind}
+              aboutUserId={help.aboutUserId}
+              approvalId={help.kind === 'co_owner' ? help.approvalId : undefined}
+              messageLabel={help.kind === 'successor' ? 'What happened?' : 'What is happening?'}
+              messagePlaceholder={help.kind === 'successor'
+                ? `${help.aboutName} passed away in March.`
+                : `${help.aboutName} hasn't answered my messages or the request in this app since June.`}
+              proofHint={help.kind === 'successor'
+                ? 'If they passed away, an obituary or death certificate helps.'
+                : 'Screenshots of messages you sent can help.'}
+              onCancel={() => setHelp(null)}
+              onSent={setHelpSent}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Snackbar open={Boolean(notice)} autoHideDuration={3000} onClose={() => setNotice('')} message={notice} />
     </Box>
