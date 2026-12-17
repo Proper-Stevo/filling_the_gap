@@ -71,6 +71,11 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
           value={form.password}
           onChange={set('password')}
         />
+        {!isSignup && (
+          <Link component={RouterLink} to={`/forgot-password${form.email ? `?email=${encodeURIComponent(form.email.trim())}` : ''}`} sx={{ justifySelf: 'start', mt: -1 }}>
+            Forgot your password?
+          </Link>
+        )}
         {error && <Alert severity="error">{error}</Alert>}
         <Button type="submit" variant="contained" size="large" disabled={busy}>
           {busy ? 'One moment…' : isSignup ? 'Create account' : 'Sign in'}

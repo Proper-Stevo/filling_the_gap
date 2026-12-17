@@ -24,8 +24,10 @@ export const hashPassword = (plain: string) => bcrypt.hash(plain, 12);
 export const checkPassword = (plain: string, hash: string) => bcrypt.compare(plain, hash);
 
 // ---------- login tokens ----------
-export function signToken(userId: string): string {
-  return jwt.sign({ sub: userId }, config.jwtSecret, { expiresIn: '7d' });
+// ver is the account's token_version. Resetting the password raises it, which
+// makes every older login token stop working.
+export function signToken(userId: string, ver = 0): string {
+  return jwt.sign({ sub: userId, ver }, config.jwtSecret, { expiresIn: '7d' });
 }
 
 // ---------- one-time tokens (invites, password resets) ----------
@@ -44,18 +46,22 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   if (!token) return next(unauthorized());
 
   let userId: string;
+  let ver: number;
   try {
-    const payload = jwt.verify(token, config.jwtSecret) as { sub: string };
+    const payload = jwt.verify(token, config.jwtSecret) as { sub: string; ver?: number };
     userId = payload.sub;
+    ver = payload.ver ?? 0;
   } catch {
     return next(unauthorized('Your session has expired. Please log in again.'));
   }
 
   const user = await queryOne(
-    `SELECT id, email, full_name, site_role, last_login_at FROM users WHERE id = $1 AND deleted_at IS NULL`,
+    `SELECT id, email, full_name, site_role, last_login_at, token_version FROM users WHERE id = $1 AND deleted_at IS NULL`,
     [userId],
   );
   if (!user) return next(unauthorized());
+  // The password was reset after this login: sign out.
+  if (user.token_version !== ver) return next(unauthorized('Your session has expired. Please log in again.'));
   // Remember when they were last active (at most once an hour), so support can
   // tell whether an owner has really gone missing.
   if (!user.last_login_at || Date.now() - new Date(user.last_login_at).getTime() > 60 * 60 * 1000) {

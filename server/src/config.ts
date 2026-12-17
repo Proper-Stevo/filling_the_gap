@@ -22,6 +22,12 @@ export const config = {
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
     publicUrl: (process.env.MEDIA_PUBLIC_URL || '').replace(/\/$/, ''),
   },
+  // Email (password resets). Leave empty while developing: emails are
+  // printed in the server terminal instead.
+  mail: {
+    resendApiKey: process.env.RESEND_API_KEY || '',
+    from: process.env.MAIL_FROM || '', // e.g. Filling in the Dash <hello@yourdomain.com>
+  },
 };
 
 export const uploadsEnabled = Boolean(

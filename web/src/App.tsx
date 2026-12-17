@@ -11,6 +11,7 @@ import { Preview } from './pages/family/Preview';
 import { Home } from './pages/Home';
 import { LifePage } from './pages/LifePage';
 import { NotFound } from './pages/NotFound';
+import { ForgotPassword, ResetPassword } from './pages/PasswordReset';
 import { QrRedirect } from './pages/QrRedirect';
 import { SignIn } from './pages/SignIn';
 
@@ -43,6 +44,8 @@ export function App() {
 
         <Route path="/signin" element={<SignIn mode="signin" />} />
         <Route path="/signup" element={<SignIn mode="signup" />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password/:token" element={<ResetPassword />} />
         <Route path="/invite/:token" element={<AcceptInvite />} />
         <Route path="/family" element={<RequireAuth><Dashboard /></RequireAuth>} />
         <Route path="/family/new" element={<RequireAuth><NewMemorial /></RequireAuth>} />
