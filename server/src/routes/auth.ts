@@ -1,10 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { checkPassword, hashPassword, hashToken, makeOneTimeToken, requireAuth, signToken } from '../auth';
+import QRCode from 'qrcode';
+import { checkPassword, hashPassword, hashToken, makeOneTimeToken, readCodeStep, requireAuth, signCodeStep, signToken } from '../auth';
 import { config } from '../config';
-import { query, queryOne, transaction } from '../db';
-import { badRequest, conflict, unauthorized } from '../errors';
+import { pool, query, queryOne, transaction } from '../db';
+import { badRequest, conflict, forbidden, unauthorized } from '../errors';
+import { checkLoginAllowed, recordLogin } from '../loginLimits';
 import { sendEmail } from '../mailer';
+import {
+  applyDueReset, backupCodesLeft, cancelCodeReset, cancelResetsFor, confirmCodeReset, looksLikeBackupCode,
+  newBackupCodes, RESET_WAIT_HOURS, startCodeReset, useBackupCode,
+} from '../ownerCode';
+import { appLink, checkCode, newSecret } from '../totp';
 import { camelAll } from '../util';
 
 export const authRouter = Router();
@@ -42,15 +49,34 @@ const loginSchema = z.object({
 // POST /api/auth/login
 authRouter.post('/login', async (req, res) => {
   const body = loginSchema.parse(req.body);
+  const ipHash = await checkLoginAllowed(req, body.email);
   const user = await queryOne(
-    `SELECT id, email, full_name, password_hash, site_role, token_version
+    `SELECT id, email, full_name, password_hash, site_role, token_version, totp_enabled_at
        FROM users WHERE email = $1 AND deleted_at IS NULL`,
     [body.email],
   );
   // Same message either way, so nobody can test which emails have accounts.
   if (!user?.password_hash || !(await checkPassword(body.password, user.password_hash))) {
+    await recordLogin(body.email, ipHash, false, user ?? undefined);
     throw unauthorized('Email or password is incorrect');
   }
+  await recordLogin(body.email, ipHash, true);
+
+  // Accounts with a sign-in code: the password was right, now ask for the code,
+  // unless an email reset's 48 hours are up, which turns the code off now.
+  if (user.totp_enabled_at) {
+    const reset = await applyDueReset(user.id);
+    if (!reset.done) {
+      return res.json({
+        codeRequired: true,
+        codeToken: signCodeStep(user.id, user.token_version),
+        ...(reset.waitingUntil ? { resetWaitingUntil: reset.waitingUntil } : {}),
+      });
+    }
+    // The reset signed out older logins, so use the new version number.
+    user.token_version = (await queryOne(`SELECT token_version FROM users WHERE id = $1`, [user.id])).token_version;
+  }
+
   await query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [user.id]);
   res.json({
     token: signToken(user.id, user.token_version),
@@ -169,4 +195,133 @@ authRouter.post('/reset-password', async (req, res) => {
     token: signToken(user.id, user.token_version),
     user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role },
   });
+});
+
+// ---------------------------------------------------------------------
+//  6-digit sign-in code
+//  * Site support: set up on the server with `npm run make-admin`, never here.
+//  * Family owners: set up here, when they say they're in charge of a
+//    memorial (or the first time they act as an owner).
+// ---------------------------------------------------------------------
+
+// POST /api/auth/login/code  { codeToken, code }  — second step of signing in
+authRouter.post('/login/code', async (req, res) => {
+  const body = z.object({ codeToken: z.string().min(10), code: z.string().trim().min(6).max(10) }).parse(req.body);
+  const step = readCodeStep(body.codeToken);
+  if (!step) throw unauthorized('That took too long. Please sign in again.');
+  const user = await queryOne(
+    `SELECT id, email, full_name, site_role, token_version, totp_secret, totp_enabled_at, totp_last_step
+       FROM users WHERE id = $1 AND deleted_at IS NULL`,
+    [step.userId],
+  );
+  if (!user || !user.totp_enabled_at || user.token_version !== step.ver) throw unauthorized('Please sign in again.');
+
+  // Wrong codes count toward the same limit as wrong passwords.
+  const ipHash = await checkLoginAllowed(req, user.email);
+  // A 6-digit code from the app, or one of the backup codes.
+  const matched = /^\s*\d{6}\s*$/.test(body.code) ? checkCode(user.totp_secret, body.code, user.totp_last_step) : null;
+  const usedBackup = matched === null && looksLikeBackupCode(body.code) && (await useBackupCode(user.id, body.code));
+  if (matched === null && !usedBackup) {
+    await recordLogin(user.email, ipHash, false, user);
+    throw unauthorized('That code is not right. Check the newest code in your authenticator app.');
+  }
+  await recordLogin(user.email, ipHash, true);
+  await cancelResetsFor(user.id); // they still have their phone or backup codes
+  if (matched !== null) {
+    await query(`UPDATE users SET totp_last_step = $2, last_login_at = now() WHERE id = $1`, [user.id, matched]);
+  } else {
+    await query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [user.id]);
+  }
+  res.json({
+    token: signToken(user.id, user.token_version, true),
+    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role, mfaEnabled: true, mfa: true },
+    ...(usedBackup ? { backupCodesLeft: await backupCodesLeft(user.id) } : {}),
+  });
+});
+
+// POST /api/auth/code/setup  — a family owner starts turning on their code.
+// Returns a QR code for their authenticator app. Nothing changes until /code/enable.
+authRouter.post('/code/setup', requireAuth, async (req, res) => {
+  const me = req.user!;
+  if (me.siteRole) throw forbidden('Site support codes are set up on the server with make-admin');
+  if (me.mfaEnabled) throw conflict('Your sign-in code is already on');
+  const secret = newSecret();
+  await query(`UPDATE users SET totp_secret = $2 WHERE id = $1`, [me.id, secret]);
+  const link = appLink(secret, me.email);
+  res.json({ secret, link, qr: await QRCode.toDataURL(link, { margin: 1, width: 240 }) });
+});
+
+// POST /api/auth/code/enable  { code }  — confirm the first code. The code is on
+// from now on, other logins are signed out, and 2 backup codes are shown once.
+authRouter.post('/code/enable', requireAuth, async (req, res) => {
+  const me = req.user!;
+  const { code } = z.object({ code: z.string().trim().min(6).max(10) }).parse(req.body);
+  if (me.siteRole) throw forbidden('Site support codes are set up on the server with make-admin');
+  const user = await queryOne(`SELECT totp_secret, totp_enabled_at FROM users WHERE id = $1`, [me.id]);
+  if (user.totp_enabled_at) throw conflict('Your sign-in code is already on');
+  if (!user.totp_secret) throw badRequest('Start the setup first');
+  const matched = checkCode(user.totp_secret, code, null);
+  if (matched === null) throw badRequest('That code is not right. Type the 6 digits your app shows right now.');
+
+  const { ver, backupCodes } = await transaction(async (db) => {
+    const { rows: [u] } = await db.query(
+      `UPDATE users SET totp_enabled_at = now(), totp_last_step = $2, token_version = token_version + 1
+        WHERE id = $1 RETURNING token_version`,
+      [me.id, matched],
+    );
+    return { ver: u.token_version as number, backupCodes: await newBackupCodes(db, me.id) };
+  });
+  await sendEmail(
+    me.email,
+    'Sign-in code turned on',
+    `Hi ${me.fullName},\n\nYour Filling in the Dash account now asks for a 6-digit code from your authenticator app when you sign in. ` +
+      `Keep your backup codes somewhere safe in case you lose your phone.\n\nIf this wasn't you, reset your password at ${config.appUrl}/forgot-password.`,
+  );
+  res.json({
+    token: signToken(me.id, ver, true),
+    user: { ...me, mfaEnabled: true, mfa: true },
+    backupCodes,
+  });
+});
+
+// POST /api/auth/code/backup-codes  — a fresh set of 2 (the old ones stop working)
+authRouter.post('/code/backup-codes', requireAuth, async (req, res) => {
+  if (!req.user!.mfaEnabled) throw badRequest('Turn on your sign-in code first');
+  res.json({ backupCodes: await newBackupCodes(pool, req.user!.id) });
+});
+
+// ---------------------------------------------------------------------
+//  Lost the phone AND the backup codes: reset by email, with a 48-hour wait
+//  (see ownerCode.ts for why).
+// ---------------------------------------------------------------------
+
+// POST /api/auth/lost-code  { codeToken }  — from the code screen, so the password was right
+authRouter.post('/lost-code', async (req, res) => {
+  const { codeToken } = z.object({ codeToken: z.string().min(10) }).parse(req.body);
+  const step = readCodeStep(codeToken);
+  if (!step) throw unauthorized('That took too long. Please sign in again.');
+  const user = await queryOne(
+    `SELECT id, email, full_name, site_role, token_version FROM users
+      WHERE id = $1 AND deleted_at IS NULL AND totp_enabled_at IS NOT NULL`,
+    [step.userId],
+  );
+  if (!user || user.token_version !== step.ver) throw unauthorized('Please sign in again.');
+  if (user.site_role) throw forbidden('Site support codes are reset on the server with make-admin --reset-code');
+  await startCodeReset(user);
+  res.json({ message: `We emailed you a link. Open it within the next hour to start the reset. For your safety, the reset happens ${RESET_WAIT_HOURS} hours after that.` });
+});
+
+// POST /api/auth/lost-code/confirm  { token }  — the link from the email
+authRouter.post('/lost-code/confirm', async (req, res) => {
+  const { token } = z.object({ token: z.string().min(10).max(200) }).parse(req.body);
+  const r = await confirmCodeReset(token);
+  if (!r) throw badRequest('This link has expired or was already used. Sign in and ask again from the code screen.');
+  res.json({ takesEffectAt: r.takesEffectAt });
+});
+
+// POST /api/auth/lost-code/cancel  { token }  — "this wasn't me" / "I found my phone"
+authRouter.post('/lost-code/cancel', async (req, res) => {
+  const { token } = z.object({ token: z.string().min(10).max(200) }).parse(req.body);
+  if (!(await cancelCodeReset(token))) throw badRequest('There is no reset waiting for this link. It may have been cancelled or finished already.');
+  res.json({ ok: true });
 });

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { requireAuth, requireRole } from '../auth';
+import { requireAuth, requireOwnerCode, requireRole } from '../auth';
 import { config } from '../config';
 import { audit, pool, query, queryOne, transaction } from '../db';
 import { badRequest, forbidden } from '../errors';
@@ -88,6 +88,7 @@ memorialsRouter.post('/', async (req, res) => {
     .extend({ relationship: optionalText(80) }) // e.g. "son" — the creator's relationship
     .parse(req.body);
   checkDates(body);
+  requireOwnerCode(req); // the person creating it becomes its owner
   const userId = req.user!.id;
   const baseSlug = makeSlug([
     body.firstName,

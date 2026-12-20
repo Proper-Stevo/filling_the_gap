@@ -22,6 +22,9 @@ export const config = {
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
     publicUrl: (process.env.MEDIA_PUBLIC_URL || '').replace(/\/$/, ''),
   },
+    // Owners must turn on a 6-digit sign-in code before managing a memorial.
+  // Only the automated tests switch this off (REQUIRE_OWNER_CODE=false).
+  requireOwnerCode: process.env.REQUIRE_OWNER_CODE !== 'false',
   // Email (password resets). Leave empty while developing: emails are
   // printed in the server terminal instead.
   mail: {

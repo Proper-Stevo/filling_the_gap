@@ -2,22 +2,23 @@ import { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 
 // Throw this anywhere in a route to send a clean error to the browser.
+// `code` is an optional short tag the website can react to, like 'code_required'.
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string) {
     super(message);
   }
 }
 
-export const badRequest = (msg: string) => new HttpError(400, msg);
-export const unauthorized = (msg = 'Please log in') => new HttpError(401, msg);
-export const forbidden = (msg = 'You do not have permission to do that') => new HttpError(403, msg);
-export const notFound = (msg = 'Not found') => new HttpError(404, msg);
+export const badRequest = (msg: string, code?: string) => new HttpError(400, msg, code);
+export const unauthorized = (msg = 'Please log in', code?: string) => new HttpError(401, msg, code);
+export const forbidden = (msg = 'You do not have permission to do that', code?: string) => new HttpError(403, msg, code);
+export const notFound = (msg = 'Not found', code?: string) => new HttpError(404, msg, code);
 export const conflict = (msg: string) => new HttpError(409, msg);
 
 // Turns any thrown error into a JSON response.
 export function errorHandler(err: any, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof HttpError) {
-    return res.status(err.status).json({ error: err.message });
+    return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   }
   if (err instanceof ZodError) {
     return res.status(400).json({

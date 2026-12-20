@@ -163,7 +163,14 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 
 export type Role = 'owner' | 'editor';
 // siteRole is set only for site support (the admin, later a support team).
-export interface User { id: string; email: string; fullName: string; siteRole: 'admin' | 'support' | null }
+export interface User {
+  id: string;
+  email: string;
+  fullName: string;
+  siteRole: 'admin' | 'support' | null;
+  mfaEnabled?: boolean; // site support: has set up a 6-digit sign-in code
+  mfa?: boolean;        // this login was confirmed with that code
+}
 
 export interface MyMemorial {
   id: string;

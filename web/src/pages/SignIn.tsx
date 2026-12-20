@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link as RouterLink, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { Alert, Box, Button, Container, Link, TextField, Typography } from '@mui/material';
 import { ApiError, family } from '../api';
+import { account } from '../accountApi';
 import { useAuth } from '../auth';
 import { colors } from '../theme';
 
@@ -15,6 +16,9 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
   const [form, setForm] = useState({ fullName: '', email: params.get('email') ?? '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Site support accounts: after the password, a 6-digit code from their app.
+  const [codeToken, setCodeToken] = useState('');
+  const [code, setCode] = useState('');
   const isSignup = mode === 'signup';
 
   useEffect(() => {
@@ -31,7 +35,11 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
     try {
       const res = isSignup
         ? await family.register({ fullName: form.fullName.trim(), email: form.email.trim(), password: form.password })
-        : await family.login({ email: form.email.trim(), password: form.password });
+        : await account.login({ email: form.email.trim(), password: form.password });
+      if ('codeRequired' in res) {
+        setCodeToken(res.codeToken);
+        return;
+      }
       signIn(res.token, res.user);
       navigate(next, { replace: true });
     } catch (err) {
@@ -39,6 +47,53 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitCode(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await account.loginCode(codeToken, code);
+      signIn(res.token, res.user);
+      navigate(next, { replace: true });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && /too long|sign in again/i.test(err.message)) {
+        setCodeToken('');
+        setCode('');
+      }
+      setError(err instanceof ApiError ? err.message : 'That did not work. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (codeToken) {
+    return (
+      <Container component="main" maxWidth="xs" sx={{ py: { xs: 6, sm: 10 } }}>
+        <Box aria-hidden sx={{ width: 96, height: 3, bgcolor: colors.bronze, borderRadius: 2, mb: 4 }} />
+        <Typography variant="h2" component="h1">Enter your code</Typography>
+        <Typography sx={{ color: 'text.secondary', mt: 1, mb: 4 }}>
+          Open your authenticator app and type the 6-digit code for Filling in the Dash.
+        </Typography>
+        <Box component="form" onSubmit={submitCode} sx={{ display: 'grid', gap: 2.5 }}>
+          <TextField
+            label="6-digit code"
+            required
+            autoFocus
+            autoComplete="one-time-code"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            slotProps={{ htmlInput: { inputMode: 'numeric', pattern: '[0-9]{6}', style: { fontSize: '1.6rem', letterSpacing: '.35em' } } }}
+          />
+          {error && <Alert severity="error">{error}</Alert>}
+          <Button type="submit" variant="contained" size="large" disabled={busy || code.length !== 6}>
+            {busy ? 'Checking…' : 'Sign in'}
+          </Button>
+          <Button color="inherit" onClick={() => { setCodeToken(''); setCode(''); setError(''); }}>Back</Button>
+        </Box>
+      </Container>
+    );
   }
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));

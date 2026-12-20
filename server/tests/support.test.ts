@@ -7,6 +7,8 @@ import { AddressInfo } from 'node:net';
 import { createApp } from '../src/app';
 import { pool } from '../src/db';
 import { migrate } from '../src/migrations';
+import { makeStaff } from '../src/adminSetup';
+import { codeAt, currentStep } from '../src/totp';
 
 let base = '';
 let server: ReturnType<ReturnType<typeof createApp>['listen']>;
@@ -49,7 +51,11 @@ describe('Site support', () => {
 
   test('setup: an admin, two owners and an editor on a published memorial', async () => {
     admin = await signUp('Steven', 'steven@ex.com');
-    await pool.query(`UPDATE users SET site_role = 'admin' WHERE id = $1`, [admin.user.id]);
+        // Make Steven the admin (with his sign-in code), then sign in with password + code.
+    const staff = await makeStaff('steven@ex.com');
+    const step1 = await api('POST', '/api/auth/login', { email: 'steven@ex.com', password: 'correct horse battery' });
+    const step2 = await api('POST', '/api/auth/login/code', { codeToken: step1.body.codeToken, code: codeAt(staff!.secret, currentStep()) });
+    admin.token = step2.body.token;
     ana = await signUp('Ana', 'ana@ex.com');
     ben = await signUp('Ben', 'ben@ex.com');
     cara = await signUp('Cara', 'cara@ex.com');
