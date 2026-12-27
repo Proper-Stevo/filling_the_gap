@@ -4,6 +4,8 @@ import { CaseDetail } from './pages/admin/CaseDetail';
 import { Cases, RequireStaff } from './pages/admin/Cases';
 import { AcceptInvite } from './pages/family/AcceptInvite';
 import { Claim } from './pages/family/Claim';
+import { Secure } from './pages/family/Secure';
+import { Welcome } from './pages/family/Welcome';
 import { Dashboard } from './pages/family/Dashboard';
 import { Manage } from './pages/family/Manage';
 import { NewMemorial } from './pages/family/NewMemorial';
@@ -12,6 +14,7 @@ import { Home } from './pages/Home';
 import { LifePage } from './pages/LifePage';
 import { NotFound } from './pages/NotFound';
 import { ForgotPassword, ResetPassword } from './pages/PasswordReset';
+import { LostCodeCancel, LostCodeConfirm } from './pages/LostCode';
 import { QrRedirect } from './pages/QrRedirect';
 import { SignIn } from './pages/SignIn';
 
@@ -24,12 +27,18 @@ import { SignIn } from './pages/SignIn';
 //
 // Families:
 //   /signin, /signup           sign in or create an account
+//   /forgot-password           ask for a password reset link
+//   /reset-password/:token     choose a new password (from the email)
 //   /family                    your memorials
 //   /family/new                create a memorial
 //   /family/m/:id              edit a memorial
 //   /family/m/:id/preview      see it the way visitors will
 //   /invite/:token             accept an invitation
 //   /family/claim/:slug        a relative asks to help look after a memorial
+//   /family/welcome            after sign-up: "are you in charge of a memorial?"
+//   /family/secure             owners turn on their 6-digit sign-in code
+//   /lost-code/confirm/:token  lost phone and backup codes: start the 48-hour reset
+//   /lost-code/cancel/:token   stop that reset
 //
 // Site support (the admin):
 //   /admin                     the queue of support cases
@@ -46,8 +55,12 @@ export function App() {
         <Route path="/signup" element={<SignIn mode="signup" />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
+        <Route path="/lost-code/confirm/:token" element={<LostCodeConfirm />} />
+        <Route path="/lost-code/cancel/:token" element={<LostCodeCancel />} />
         <Route path="/invite/:token" element={<AcceptInvite />} />
         <Route path="/family" element={<RequireAuth><Dashboard /></RequireAuth>} />
+        <Route path="/family/welcome" element={<RequireAuth><Welcome /></RequireAuth>} />
+        <Route path="/family/secure" element={<RequireAuth><Secure /></RequireAuth>} />
         <Route path="/family/new" element={<RequireAuth><NewMemorial /></RequireAuth>} />
         <Route path="/family/m/:id" element={<RequireAuth><Manage /></RequireAuth>} />
         <Route path="/family/m/:id/preview" element={<RequireAuth><Preview /></RequireAuth>} />

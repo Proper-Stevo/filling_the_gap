@@ -104,8 +104,9 @@ export interface SearchResult {
 }
 
 // An error with the server's own message, ready to show on screen.
+// `code` is a short tag from the server some screens react to, like 'code_required'.
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string) {
     super(message);
   }
 }
@@ -151,10 +152,16 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     session.set(null);
     onSignedOut();
   }
+    // An owner who hasn't turned on their sign-in code yet: open the setup screen,
+  // then come back here.
+  if (res.status === 403 && data?.code === 'code_required' && !window.location.pathname.startsWith('/family/secure')) {
+    const here = window.location.pathname + window.location.search;
+    window.location.assign(`/family/secure?next=${encodeURIComponent(here)}`);
+  }
   if (!res.ok) {
     const fields: { field: string; message: string }[] = data?.fields ?? [];
     const detail = fields.length ? ` (${fields.map((f) => f.field).join(', ')})` : '';
-    throw new ApiError(res.status, (data?.error ?? 'Something went wrong. Please try again.') + detail);
+    throw new ApiError(res.status, (data?.error ?? 'Something went wrong. Please try again.') + detail, data?.code);
   }
   return data as T;
 }

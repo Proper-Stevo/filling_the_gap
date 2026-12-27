@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router';
+import { Link as RouterLink, Navigate, useNavigate } from 'react-router';
+import { useAuth } from '../../auth';
 import { Alert, Box, Button, TextField, Typography } from '@mui/material';
 import { ApiError, family, type SimilarMemorial } from '../../api';
 import { FamilyLayout } from '../../components/FamilyLayout';
@@ -19,9 +20,10 @@ export function NewMemorial() {
   const [error, setError] = useState('');
   const [matches, setMatches] = useState<SimilarMemorial[] | null>(null);
 
-  useEffect(() => {
-    document.title = 'Create a memorial';
-  }, []);
+
+  // The person creating a memorial becomes its owner, so their sign-in code comes first.
+  const { user } = useAuth();
+  if (user && !user.mfaEnabled) return <Navigate to="/family/secure?next=/family/new" replace />;
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((f) => ({ ...f, [k]: e.target.value }));

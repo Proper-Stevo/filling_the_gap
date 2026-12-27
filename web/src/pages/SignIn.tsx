@@ -16,17 +16,22 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
   const [form, setForm] = useState({ fullName: '', email: params.get('email') ?? '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // Site support accounts: after the password, a 6-digit code from their app.
+  // Owners and site support: after the password, a 6-digit code from their app.
   const [codeToken, setCodeToken] = useState('');
   const [code, setCode] = useState('');
+  const [resetWaitingUntil, setResetWaitingUntil] = useState('');
+  const [lostSent, setLostSent] = useState('');
   const isSignup = mode === 'signup';
+  // A brand-new account answers "are you in charge?" first, unless it came
+  // from somewhere specific, like an invitation link.
+  const [goTo, setGoTo] = useState('');
 
   useEffect(() => {
     document.title = isSignup ? 'Create your account' : 'Sign in';
     setError('');
   }, [isSignup]);
 
-  if (user) return <Navigate to={next} replace />;
+  if (user) return <Navigate to={goTo || next} replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -38,10 +43,11 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
         : await account.login({ email: form.email.trim(), password: form.password });
       if ('codeRequired' in res) {
         setCodeToken(res.codeToken);
+        setResetWaitingUntil(res.resetWaitingUntil ?? '');
         return;
       }
+      if (isSignup && !params.get('next')) setGoTo('/family/welcome');
       signIn(res.token, res.user);
-      navigate(next, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'That did not work. Please try again.');
     } finally {
@@ -68,29 +74,56 @@ export function SignIn({ mode }: { mode: 'signin' | 'signup' }) {
     }
   }
 
+  async function lostPhone() {
+    setBusy(true);
+    setError('');
+    try {
+      setLostSent((await account.lostCode(codeToken)).message);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'That did not work. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (codeToken) {
     return (
       <Container component="main" maxWidth="xs" sx={{ py: { xs: 6, sm: 10 } }}>
         <Box aria-hidden sx={{ width: 96, height: 3, bgcolor: colors.bronze, borderRadius: 2, mb: 4 }} />
         <Typography variant="h2" component="h1">Enter your code</Typography>
         <Typography sx={{ color: 'text.secondary', mt: 1, mb: 4 }}>
-          Open your authenticator app and type the 6-digit code for Filling in the Dash.
+          Open your authenticator app and type the 6-digit code for Filling in the Dash. Lost your phone? Type one of your
+          backup codes instead.
         </Typography>
+        {resetWaitingUntil && (
+          <Alert severity="info" sx={{ mb: 3 }}>
+            A reset of your code is scheduled for{' '}
+            {new Date(resetWaitingUntil).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.
+            Found your phone? Signing in with your code now cancels it.
+          </Alert>
+        )}
         <Box component="form" onSubmit={submitCode} sx={{ display: 'grid', gap: 2.5 }}>
           <TextField
-            label="6-digit code"
+            label="6-digit code or backup code"
             required
             autoFocus
             autoComplete="one-time-code"
             value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            slotProps={{ htmlInput: { inputMode: 'numeric', pattern: '[0-9]{6}', style: { fontSize: '1.6rem', letterSpacing: '.35em' } } }}
+            onChange={(e) => setCode(e.target.value.replace(/[^0-9a-zA-Z-]/g, '').slice(0, 9))}
+            slotProps={{ htmlInput: { autoCapitalize: 'none', style: { fontSize: '1.6rem', letterSpacing: '.25em' } } }}
           />
           {error && <Alert severity="error">{error}</Alert>}
-          <Button type="submit" variant="contained" size="large" disabled={busy || code.length !== 6}>
+          <Button type="submit" variant="contained" size="large" disabled={busy || code.length < 6}>
             {busy ? 'Checking…' : 'Sign in'}
           </Button>
           <Button color="inherit" onClick={() => { setCodeToken(''); setCode(''); setError(''); }}>Back</Button>
+          {lostSent ? (
+            <Alert severity="success">{lostSent}</Alert>
+          ) : (
+            <Button color="inherit" size="small" disabled={busy} onClick={lostPhone}>
+              Lost your phone and backup codes? Email me a reset link
+            </Button>
+          )}
         </Box>
       </Container>
     );

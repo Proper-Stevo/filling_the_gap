@@ -1,13 +1,12 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
-import { SetupCode } from './SetupCode';
+import { Alert, Box, Button, Chip, Link, Skeleton, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { ApiError } from '../../api';
 import { RequireAuth, useAuth } from '../../auth';
 import { FamilyLayout } from '../../components/FamilyLayout';
 import { timeAgo } from '../../dates';
 import { CASE_KIND_LABELS, REPORT_REASONS, support, type CaseSummary } from '../../supportApi';
 import { colors } from '../../theme';
-import { Alert, Box, Button, Chip, Link, Skeleton, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 
 // Only site support gets in. Everyone else is told plainly.
 export function RequireStaff({ children }: { children: ReactNode }) {
@@ -17,14 +16,24 @@ export function RequireStaff({ children }: { children: ReactNode }) {
     </RequireAuth>
   );
 }
-function StaffOnly({ children }: { children: ReactNode }) { 
+function StaffOnly({ children }: { children: ReactNode }) {
   const { user, signOut } = useAuth();
   if (!user?.siteRole) {
     return <FamilyLayout><Alert severity="warning">This page is only for site support.</Alert></FamilyLayout>;
   }
-  // Support needs the 6-digit sign-in code: set it up the first time...
-  if (!user.mfaEnabled) return <SetupCode />;
-  // ...and sign in with it (a login from before it was turned on doesn't count).
+  // Support needs the 6-digit sign-in code. It's set up on the server with
+  // make-admin, never on the website, so a password alone can't add a phone.
+  if (!user.mfaEnabled) {
+    return (
+      <FamilyLayout>
+        <Alert severity="warning">
+          Your sign-in code isn't set up yet. On the server, run <code>npm run make-admin -- {user.email}</code> and
+          scan the QR code it shows. Then sign out and back in.
+        </Alert>
+      </FamilyLayout>
+    );
+  }
+  // A login from before the code was turned on doesn't count.
   if (!user.mfa) {
     return (
       <FamilyLayout>
@@ -36,7 +45,6 @@ function StaffOnly({ children }: { children: ReactNode }) {
   }
   return <>{children}</>;
 }
-
 
 // /admin — the queue of support cases, oldest first so nobody waits too long.
 export function Cases() {
@@ -100,7 +108,7 @@ export function Cases() {
             </Box>
           ))}
         </Box>
-      )}
+            )}
     </FamilyLayout>
   );
 }
