@@ -4,12 +4,13 @@ import QRCode from 'qrcode';
 import { checkPassword, hashPassword, hashToken, makeOneTimeToken, readCodeStep, requireAuth, signCodeStep, signToken } from '../auth';
 import { config } from '../config';
 import { pool, query, queryOne, transaction } from '../db';
+import { confirmEmail, sendConfirmation } from '../emailConfirm';
 import { badRequest, conflict, forbidden, unauthorized } from '../errors';
 import { checkLoginAllowed, recordLogin } from '../loginLimits';
 import { sendEmail } from '../mailer';
 import {
   applyDueReset, backupCodesLeft, cancelCodeReset, cancelResetsFor, confirmCodeReset, looksLikeBackupCode,
-  newBackupCodes, RESET_WAIT_HOURS, startCodeReset, useBackupCode,
+  newBackupCodes, RESET_WAIT_HOURS, startCodeReset, turnOffCode, useBackupCode,
 } from '../ownerCode';
 import { appLink, checkCode, newSecret } from '../totp';
 import { camelAll } from '../util';
@@ -23,7 +24,7 @@ const registerSchema = z.object({
   phone: z.string().trim().max(30).optional(),
 });
 
-// POST /api/auth/register  — create a family account
+// POST /api/auth/register  — create a family account, and email a link to confirm the address
 authRouter.post('/register', async (req, res) => {
   const body = registerSchema.parse(req.body);
   const existing = await queryOne(`SELECT 1 FROM users WHERE email = $1`, [body.email]);
@@ -35,9 +36,10 @@ authRouter.post('/register', async (req, res) => {
      RETURNING id, email, full_name`,
     [body.email, await hashPassword(body.password), body.fullName, body.phone ?? null],
   );
+  await sendConfirmation(user);
   res.status(201).json({
     token: signToken(user.id),
-    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: null },
+    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: null, emailConfirmed: false },
   });
 });
 
@@ -51,7 +53,7 @@ authRouter.post('/login', async (req, res) => {
   const body = loginSchema.parse(req.body);
   const ipHash = await checkLoginAllowed(req, body.email);
   const user = await queryOne(
-    `SELECT id, email, full_name, password_hash, site_role, token_version, totp_enabled_at
+    `SELECT id, email, full_name, password_hash, site_role, token_version, totp_enabled_at, email_verified_at
        FROM users WHERE email = $1 AND deleted_at IS NULL`,
     [body.email],
   );
@@ -80,7 +82,10 @@ authRouter.post('/login', async (req, res) => {
   await query(`UPDATE users SET last_login_at = now() WHERE id = $1`, [user.id]);
   res.json({
     token: signToken(user.id, user.token_version),
-    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role },
+    user: {
+      id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role,
+      emailConfirmed: Boolean(user.email_verified_at),
+    },
   });
 });
 
@@ -96,6 +101,30 @@ authRouter.get('/me', requireAuth, async (req, res) => {
     [req.user!.id],
   );
   res.json({ user: req.user, memorials: camelAll(memorials) });
+});
+
+// ---------------------------------------------------------------------
+//  Confirm your email (new accounts)
+// ---------------------------------------------------------------------
+
+// POST /api/auth/confirm-email  { token }  — the link from the welcome email
+authRouter.post('/confirm-email', async (req, res) => {
+  const { token } = z.object({ token: z.string().min(10).max(200) }).parse(req.body);
+  const r = await confirmEmail(token);
+  if (!r) throw badRequest('This link has expired or was already used. Sign in and ask for a new one at the top of the page.');
+  res.json({ email: r.email });
+});
+
+// POST /api/auth/confirm-email/resend  — "Send it again"
+authRouter.post('/confirm-email/resend', requireAuth, async (req, res) => {
+  const me = req.user!;
+  if (me.emailConfirmed) return res.json({ message: 'Your email is already confirmed.' });
+  const sent = await sendConfirmation({ id: me.id, email: me.email, full_name: me.fullName });
+  res.json({
+    message: sent
+      ? `We sent a new link to ${me.email}. It works for 24 hours. Check your spam folder if you don't see it.`
+      : "We've sent a few links already. Check your spam folder, or try again in an hour.",
+  });
 });
 
 // ---------------------------------------------------------------------
@@ -160,6 +189,7 @@ authRouter.get('/reset-password/:token', async (req, res) => {
 
 // POST /api/auth/reset-password  { token, password }
 // Sets the new password, signs out every other device, and signs in here.
+// Opening the emailed link also proves the email is theirs, so it counts as confirmed.
 authRouter.post('/reset-password', async (req, res) => {
   const body = z.object({
     token: z.string().min(10).max(200),
@@ -176,7 +206,8 @@ authRouter.post('/reset-password', async (req, res) => {
     );
     if (!t) throw badRequest('This link has expired or was already used. Ask for a new one.');
     const { rows: [u] } = await db.query(
-      `UPDATE users SET password_hash = $2, token_version = token_version + 1, last_login_at = now()
+      `UPDATE users SET password_hash = $2, token_version = token_version + 1, last_login_at = now(),
+                        email_verified_at = COALESCE(email_verified_at, now())
         WHERE id = $1 AND deleted_at IS NULL
         RETURNING id, email, full_name, site_role, token_version`,
       [t.user_id, passwordHash],
@@ -193,15 +224,14 @@ authRouter.post('/reset-password', async (req, res) => {
   );
   res.json({
     token: signToken(user.id, user.token_version),
-    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role },
+    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role, emailConfirmed: true },
   });
 });
 
 // ---------------------------------------------------------------------
 //  6-digit sign-in code
 //  * Site support: set up on the server with `npm run make-admin`, never here.
-//  * Family owners: set up here, when they say they're in charge of a
-//    memorial (or the first time they act as an owner).
+//  * Family owners: optional. Set up here, from the sign-up explainer or Your account.
 // ---------------------------------------------------------------------
 
 // POST /api/auth/login/code  { codeToken, code }  — second step of signing in
@@ -210,7 +240,7 @@ authRouter.post('/login/code', async (req, res) => {
   const step = readCodeStep(body.codeToken);
   if (!step) throw unauthorized('That took too long. Please sign in again.');
   const user = await queryOne(
-    `SELECT id, email, full_name, site_role, token_version, totp_secret, totp_enabled_at, totp_last_step
+    `SELECT id, email, full_name, site_role, token_version, totp_secret, totp_enabled_at, totp_last_step, email_verified_at
        FROM users WHERE id = $1 AND deleted_at IS NULL`,
     [step.userId],
   );
@@ -234,12 +264,15 @@ authRouter.post('/login/code', async (req, res) => {
   }
   res.json({
     token: signToken(user.id, user.token_version, true),
-    user: { id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role, mfaEnabled: true, mfa: true },
+    user: {
+      id: user.id, email: user.email, fullName: user.full_name, siteRole: user.site_role,
+      emailConfirmed: Boolean(user.email_verified_at), mfaEnabled: true, mfa: true,
+    },
     ...(usedBackup ? { backupCodesLeft: await backupCodesLeft(user.id) } : {}),
   });
 });
 
-// POST /api/auth/code/setup  — a family owner starts turning on their code.
+// POST /api/auth/code/setup  — a family member starts turning on their code.
 // Returns a QR code for their authenticator app. Nothing changes until /code/enable.
 authRouter.post('/code/setup', requireAuth, async (req, res) => {
   const me = req.user!;
@@ -288,6 +321,32 @@ authRouter.post('/code/enable', requireAuth, async (req, res) => {
 authRouter.post('/code/backup-codes', requireAuth, async (req, res) => {
   if (!req.user!.mfaEnabled) throw badRequest('Turn on your sign-in code first');
   res.json({ backupCodes: await newBackupCodes(pool, req.user!.id) });
+});
+
+// POST /api/auth/code/disable  { code }  — a family member turns their code off.
+// It takes a current code (or a backup code), so someone with only the password can't.
+authRouter.post('/code/disable', requireAuth, async (req, res) => {
+  const me = req.user!;
+  const { code } = z.object({ code: z.string().trim().min(6).max(10) }).parse(req.body);
+  if (me.siteRole) throw forbidden('Site support codes are removed on the server with make-admin --remove');
+  if (config.requireOwnerCode) throw forbidden('Owners on this site must keep their sign-in code on');
+  const user = await queryOne(`SELECT totp_secret, totp_enabled_at, totp_last_step FROM users WHERE id = $1`, [me.id]);
+  if (!user.totp_enabled_at) throw badRequest('Your sign-in code is already off');
+  const matched = /^\s*\d{6}\s*$/.test(code) ? checkCode(user.totp_secret, code, user.totp_last_step) : null;
+  const usedBackup = matched === null && looksLikeBackupCode(code) && (await useBackupCode(me.id, code));
+  if (matched === null && !usedBackup) {
+    throw badRequest('That code is not right. Type the newest code from your app, or a backup code.');
+  }
+  await turnOffCode(pool, me.id); // also signs out other devices
+  await cancelResetsFor(me.id);
+  const { token_version } = await queryOne(`SELECT token_version FROM users WHERE id = $1`, [me.id]);
+  await sendEmail(
+    me.email,
+    'Sign-in code turned off',
+    `Hi ${me.fullName},\n\nThe 6-digit sign-in code on your Filling in the Dash account was turned off, and you were signed out on your other devices. ` +
+      `You can turn it back on any time from Your account.\n\nIf this wasn't you, reset your password right away at ${config.appUrl}/forgot-password.`,
+  );
+  res.json({ token: signToken(me.id, token_version), user: { ...me, mfaEnabled: false, mfa: false } });
 });
 
 // ---------------------------------------------------------------------

@@ -187,6 +187,22 @@ describe('Sign-in code for family owners', () => {
     assert.equal(later.body.codeRequired, true, 'the real code cancelled the reset, so the code stays on');
   });
 
+    test('when the code is optional, an owner can turn it off, but only with a code', async () => {
+    config.requireOwnerCode = false;
+    try {
+      assert.equal((await api('POST', '/api/auth/code/disable', { code: '000000' }, rosa.token)).status, 400, 'a wrong code is refused');
+      await pool.query(`UPDATE users SET totp_last_step = NULL WHERE email = 'rosa@ex.com'`); // allow a fresh code in this test
+      const off = await quiet(() => api('POST', '/api/auth/code/disable', { code: codeAt(secret, currentStep()) }, rosa.token));
+      assert.equal(off.status, 200, JSON.stringify(off.body));
+      assert.equal((await api('GET', '/api/auth/me', undefined, rosa.token)).status, 401, 'other logins are signed out');
+      const r = await api('POST', '/api/auth/login', { email: 'rosa@ex.com', password: 'family-password' });
+      assert.ok(r.body.token, 'password alone now');
+      assert.equal((await api('GET', `/api/memorials/${memorialId}`, undefined, r.body.token)).status, 200, 'and she can still manage the memorial');
+    } finally {
+      config.requireOwnerCode = true;
+    }
+  });
+
   test('site support codes cannot be set up from the website', async () => {
     const s = await register('helper@ex.com', 'Helper');
     await pool.query(`UPDATE users SET site_role = 'support' WHERE email = 'helper@ex.com'`);

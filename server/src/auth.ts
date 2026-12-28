@@ -19,8 +19,9 @@ declare global {
         email: string;
         fullName: string;
         siteRole: SiteRole | null;
-        mfaEnabled: boolean; // has set up a sign-in code
-        mfa: boolean;        // this login was confirmed with the code
+        emailConfirmed: boolean; // clicked the link in the welcome email
+        mfaEnabled: boolean;     // has set up a sign-in code
+        mfa: boolean;            // this login was confirmed with the code
       };
     }
   }
@@ -80,7 +81,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   }
 
   const user = await queryOne(
-    `SELECT id, email, full_name, site_role, last_login_at, token_version, totp_enabled_at
+    `SELECT id, email, full_name, site_role, last_login_at, token_version, totp_enabled_at, email_verified_at
        FROM users WHERE id = $1 AND deleted_at IS NULL`,
     [userId],
   );
@@ -97,6 +98,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     email: user.email,
     fullName: user.full_name,
     siteRole: user.site_role,
+    emailConfirmed: Boolean(user.email_verified_at),
     mfaEnabled: Boolean(user.totp_enabled_at),
     mfa,
   };
@@ -115,19 +117,25 @@ export async function requireStaff(req: Request, res: Response, next: NextFuncti
   });
 }
 
+// ---------- confirmed email ----------
+const EMAIL_MESSAGE = 'Please confirm your email first. Open the link we emailed you, or ask for a new one at the top of the page.';
+
+// New accounts confirm their email before creating a memorial.
+export function requireEmailConfirmed(req: Request) {
+  if (config.requireEmailConfirmed && !req.user?.emailConfirmed) throw new HttpError(403, EMAIL_MESSAGE, 'email_unconfirmed');
+}
+
 // ---------- memorial permissions ----------
 const OWNER_CODE_MESSAGE = 'Owners protect their account with a 6-digit sign-in code. Turn yours on to continue.';
 
-// Owners (and anyone about to become one, like someone creating a memorial)
-// need their sign-in code turned on.
+// When the site requires it (REQUIRE_OWNER_CODE=true), owners and anyone
+// about to become one need their sign-in code turned on.
 export function requireOwnerCode(req: Request) {
   if (config.requireOwnerCode && !req.user?.mfaEnabled) throw new HttpError(403, OWNER_CODE_MESSAGE, 'code_required');
 }
 
 // Returns the user's role on a memorial, or throws if they have none.
-// An owner without their sign-in code is stopped until they turn it on.
-// (Turning the code on signs out every older login, so any login an
-// owner with a code still has went through the code.)
+// When the code is required, an owner without it is stopped until they turn it on.
 export async function requireRole(
   memorialId: string,
   userId: string,

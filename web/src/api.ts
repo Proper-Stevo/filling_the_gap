@@ -152,11 +152,11 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     session.set(null);
     onSignedOut();
   }
-    // An owner who hasn't turned on their sign-in code yet: open the setup screen,
+  // An owner who hasn't turned on their sign-in code yet: open the setup screen,
   // then come back here.
   if (res.status === 403 && data?.code === 'code_required' && !window.location.pathname.startsWith('/family/secure')) {
     const here = window.location.pathname + window.location.search;
-    window.location.assign(`/family/secure?next=${encodeURIComponent(here)}`);
+    window.location.assign(`/family/secure?required=1&next=${encodeURIComponent(here)}`);
   }
   if (!res.ok) {
     const fields: { field: string; message: string }[] = data?.fields ?? [];
@@ -177,6 +177,7 @@ export interface User {
   siteRole: 'admin' | 'support' | null;
   mfaEnabled?: boolean; // site support: has set up a 6-digit sign-in code
   mfa?: boolean;        // this login was confirmed with that code
+  emailConfirmed?: boolean; // clicked the link in the welcome email
 }
 
 export interface MyMemorial {

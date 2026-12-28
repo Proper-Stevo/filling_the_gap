@@ -17,6 +17,8 @@ import { ForgotPassword, ResetPassword } from './pages/PasswordReset';
 import { LostCodeCancel, LostCodeConfirm } from './pages/LostCode';
 import { QrRedirect } from './pages/QrRedirect';
 import { SignIn } from './pages/SignIn';
+import { Account } from './pages/family/Account';
+import { ConfirmEmail } from './pages/ConfirmEmail';
 
 // Every page on the site.
 //
@@ -50,11 +52,12 @@ export function App() {
         <Route path="/" element={<Home />} />
         <Route path="/m/:slug" element={<LifePage />} />
         <Route path="/q/:code" element={<QrRedirect />} />
-
+        <Route path="/family/account" element={<RequireAuth><Account /></RequireAuth>} />
         <Route path="/signin" element={<SignIn mode="signin" />} />
         <Route path="/signup" element={<SignIn mode="signup" />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password/:token" element={<ResetPassword />} />
+        <Route path="/confirm-email/:token" element={<ConfirmEmail />} />
         <Route path="/lost-code/confirm/:token" element={<LostCodeConfirm />} />
         <Route path="/lost-code/cancel/:token" element={<LostCodeCancel />} />
         <Route path="/invite/:token" element={<AcceptInvite />} />

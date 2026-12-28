@@ -1,9 +1,11 @@
 import { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
-import { Box, Button, Container, Link, Typography } from '@mui/material';
+import { Box, Button, Container, Link } from '@mui/material';
+import AccountCircleOutlined from '@mui/icons-material/AccountCircleOutlined';
 import { useAuth } from '../auth';
 import { NotificationBell } from './NotificationBell';
 import { colors, inscription } from '../theme';
+import { ConfirmEmailNotice } from './ConfirmEmailNotice';
 
 // The frame around every family page: a slim top bar and a content area.
 export function FamilyLayout({ children, width = 'md' }: { children: ReactNode; width?: 'sm' | 'md' | 'lg' }) {
@@ -34,9 +36,26 @@ export function FamilyLayout({ children, width = 'md' }: { children: ReactNode; 
                 </Button>
               )}
               <NotificationBell />
-              <Typography sx={{ display: { xs: 'none', sm: 'block' }, color: 'text.secondary', fontSize: '1rem' }}>
-                {user.fullName}
-              </Typography>
+              {/* Your name opens Your account (sign-in protection lives there).
+                  On phones the name is hidden, so just the person icon shows. */}
+              <Button
+                component={RouterLink}
+                to="/family/account"
+                size="small"
+                color="inherit"
+                aria-label="Your account"
+                startIcon={<AccountCircleOutlined />}
+                sx={{
+                  textTransform: 'none',
+                  fontSize: '1rem',
+                  fontWeight: 400,
+                  color: 'text.secondary',
+                  minWidth: 0,
+                  '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } },
+                }}
+              >
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>{user.fullName}</Box>
+              </Button>
               <Button onClick={signOut} size="small" color="inherit">
                 Sign out
               </Button>
@@ -45,6 +64,7 @@ export function FamilyLayout({ children, width = 'md' }: { children: ReactNode; 
         </Container>
       </Box>
       <Container component="main" maxWidth={width} sx={{ py: { xs: 4, sm: 6 } }}>
+        {user && user.emailConfirmed === false && <ConfirmEmailNotice email={user.email} />}
         {children}
       </Container>
     </Box>

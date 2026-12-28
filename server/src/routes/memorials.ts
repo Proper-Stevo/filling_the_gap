@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { requireAuth, requireOwnerCode, requireRole } from '../auth';
+import { requireAuth, requireEmailConfirmed, requireOwnerCode, requireRole } from '../auth';
 import { config } from '../config';
 import { audit, pool, query, queryOne, transaction } from '../db';
 import { badRequest, forbidden } from '../errors';
@@ -89,6 +89,7 @@ memorialsRouter.post('/', async (req, res) => {
     .parse(req.body);
   checkDates(body);
   requireOwnerCode(req); // the person creating it becomes its owner
+  requireEmailConfirmed(req); // no memorials from unconfirmed emails
   const userId = req.user!.id;
   const baseSlug = makeSlug([
     body.firstName,

@@ -19,12 +19,6 @@ export function NewMemorial() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [matches, setMatches] = useState<SimilarMemorial[] | null>(null);
-
-
-  // The person creating a memorial becomes its owner, so their sign-in code comes first.
-  const { user } = useAuth();
-  if (user && !user.mfaEnabled) return <Navigate to="/family/secure?next=/family/new" replace />;
-
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((f) => ({ ...f, [k]: e.target.value }));
     if (k !== 'relationship') setMatches(null); // details changed: check again

@@ -8,14 +8,19 @@ import { account } from '../../accountApi';
 import { useAuth } from '../../auth';
 import { FamilyLayout } from '../../components/FamilyLayout';
 import { colors } from '../../theme';
+import { SecurityPreview } from './Account';
 
-// /family/secure?next=… — an owner turns on their 6-digit sign-in code, then
-// saves 2 backup codes for if they ever lose their phone.
+// /family/secure?next=… — an owner learns about the optional sign-in code and
+// chooses. If they turn it on: scan, confirm, then save 2 backup codes.
+//   ?step=scan    skip the explanation (from Your account)
+//   ?required=1   the site requires it, so there is no "Not now"
 export function Secure() {
   const { user, signIn } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = params.get('next') || '/family';
+  const required = params.get('required') === '1';
+  const [stage, setStage] = useState<'intro' | 'scan'>(params.get('step') === 'scan' ? 'scan' : 'intro');
   const [setup, setSetup] = useState<{ secret: string; link: string; qr: string } | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,12 +33,25 @@ export function Secure() {
 
   useEffect(() => {
     document.title = 'Protect your account';
-    if (alreadyOn || user?.siteRole) return;
-    account.codeSetup().then(setSetup).catch((e) => setError(e instanceof ApiError ? e.message : 'Could not start the setup'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Only make a QR code once they choose to turn it on.
+  useEffect(() => {
+    if (stage !== 'scan' || setup || alreadyOn || user?.siteRole) return;
+    account.codeSetup().then(setSetup).catch((e) => setError(e instanceof ApiError ? e.message : 'Could not start the setup'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage]);
+
   if (alreadyOn) return <Navigate to={next} replace />;
+
+  if (user?.siteRole) {
+    return (
+      <FamilyLayout width="sm">
+        <Typography variant="h2" component="h1" sx={{ mb: 3 }}>Protect your account</Typography>
+        <Alert severity="info">Site support codes are set up on the server with <code>npm run make-admin</code>.</Alert>
+      </FamilyLayout>
+    );
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -50,6 +68,61 @@ export function Secure() {
     }
   }
 
+  const skip = () => navigate(next, { replace: true });
+
+  // ---------- The explanation, step by step ----------
+  if (stage === 'intro') {
+    const points: [string, string][] = [
+      ['How you sign in now', 'With your email and password.'],
+      [
+        'What extra protection adds',
+        "After your password, you also type a 6-digit code from a free app on your phone. The code changes every 30 seconds, so someone who learns your password still can't get in without your phone.",
+      ],
+      [
+        'Why it matters for owners',
+        'Owners can publish the memorial, invite family, and approve big changes like taking it down. This makes sure those choices really come from you.',
+      ],
+      [
+        "What you'll need",
+        "Your phone and about two minutes. We'll also give you 2 backup codes to keep somewhere safe, in case you ever lose your phone.",
+      ],
+    ];
+    return (
+      <FamilyLayout width="sm">
+        <Typography variant="h2" component="h1">Protect your account</Typography>
+        <Typography sx={{ color: 'text.secondary', mt: 1, mb: 4 }}>
+          {required
+            ? 'Owners on this site turn on a second lock before managing a memorial. Here is how it works.'
+            : "You're in charge of a memorial, so here's an optional second lock for your account. Read through, then choose."}
+        </Typography>
+
+        <Box component="dl" sx={{ m: 0, display: 'grid', gap: 2.5 }}>
+          {points.map(([title, text]) => (
+            <div key={title}>
+              <Typography component="dt" sx={{ fontWeight: 600 }}>{title}</Typography>
+              <Typography component="dd" sx={{ m: 0, color: 'text.secondary' }}>{text}</Typography>
+            </div>
+          ))}
+          <div>
+            <Typography component="dt" sx={{ fontWeight: 600 }}>Change your mind any time</Typography>
+            <Box component="dd" sx={{ m: 0 }}>
+              <Typography sx={{ color: 'text.secondary', mb: 1.5 }}>
+                Turn it on or off later: tap your name at the top of any page (on a phone, the person icon) to open
+                Your account. The box there looks like this:
+              </Typography>
+              <SecurityPreview on={false} />
+            </Box>
+          </div>
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 4 }}>
+          <Button variant="contained" size="large" onClick={() => setStage('scan')}>Turn on protection</Button>
+          {!required && <Button size="large" color="inherit" onClick={skip}>Not now</Button>}
+        </Box>
+      </FamilyLayout>
+    );
+  }
+
   const codesText = backupCodes
     ? `Filling in the Dash backup codes for ${user?.email}\nEach code works once, if you lose your phone.\n\n${backupCodes.join('\n')}\n`
     : '';
@@ -61,7 +134,7 @@ export function Secure() {
     URL.revokeObjectURL(url);
   }
 
-  // Step 2: backup codes
+  // ---------- Backup codes ----------
   if (backupCodes) {
     return (
       <FamilyLayout width="sm">
@@ -88,71 +161,70 @@ export function Secure() {
           </Button>
           <Button onClick={() => window.print()}>Print</Button>
         </Box>
+        <Typography variant="body2" sx={{ color: 'text.secondary', mt: 2 }}>
+          You can get new backup codes, or turn protection off, from Your account.
+        </Typography>
         <FormControlLabel
-          sx={{ mt: 3, display: 'flex' }}
+          sx={{ mt: 2, display: 'flex' }}
           control={<Checkbox checked={saved} onChange={(e) => setSaved(e.target.checked)} />}
           label="I've saved my backup codes"
         />
-        <Button variant="contained" size="large" sx={{ mt: 2 }} disabled={!saved} onClick={() => navigate(next, { replace: true })}>
+        <Button variant="contained" size="large" sx={{ mt: 2 }} disabled={!saved} onClick={skip}>
           Continue
         </Button>
       </FamilyLayout>
     );
   }
 
-  // Step 1: scan and confirm
+  // ---------- Scan and confirm ----------
   const grouped = setup?.secret.match(/.{1,4}/g)?.join(' ');
   return (
     <FamilyLayout width="sm">
-      <Typography variant="h2" component="h1">Protect your account</Typography>
+      <Typography variant="h2" component="h1">Turn on protection</Typography>
       <Typography sx={{ color: 'text.secondary', mt: 1, mb: 4 }}>
-        As an owner, you can approve big changes to the memorial, so your account gets a second lock. When you sign in,
-        you'll type your password and a 6-digit code from an app on your phone.
+        Three quick steps. After this, you'll sign in with your password and a 6-digit code from your phone.
       </Typography>
 
-      {user?.siteRole ? (
-        <Alert severity="info">Site support codes are set up on the server with <code>npm run make-admin</code>.</Alert>
-      ) : (
-        <Box component="ol" sx={{ pl: 2.5, m: 0, display: 'grid', gap: 3, '& > li::marker': { color: colors.bronze, fontWeight: 600 } }}>
-          <li>
-            <Typography sx={{ fontWeight: 600 }}>Get an authenticator app</Typography>
-            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-              Google Authenticator or Microsoft Authenticator are free in the App Store and Google Play. On an iPhone, the built-in
-              Passwords app works too.
-            </Typography>
-          </li>
-          <li>
-            <Typography sx={{ fontWeight: 600, mb: 1 }}>Scan this code with the app</Typography>
-            {setup ? (
-              <>
-                <Box component="img" src={setup.qr} alt="QR code for your authenticator app" sx={{ width: 200, height: 200, display: 'block', bgcolor: '#fff', p: 1, borderRadius: 1, border: `1px solid ${colors.mist}` }} />
-                <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1.5 }}>
-                  On this phone already? <a href={setup.link}>Open it in your app</a>, or type this key into the app:
-                </Typography>
-                <Typography sx={{ fontFamily: 'monospace', fontSize: '1rem', letterSpacing: '.05em', mt: 0.5, overflowWrap: 'anywhere' }}>{grouped}</Typography>
-              </>
-            ) : (
-              !error && <Skeleton variant="rounded" width={200} height={200} />
-            )}
-          </li>
-          <li>
-            <Typography sx={{ fontWeight: 600, mb: 1 }}>Type the 6-digit code the app shows</Typography>
-            <Box component="form" onSubmit={submit} sx={{ display: 'grid', gap: 2, maxWidth: 320 }}>
-              <TextField
-                label="6-digit code"
-                required
-                autoComplete="one-time-code"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                slotProps={{ htmlInput: { inputMode: 'numeric', pattern: '[0-9]{6}', style: { fontSize: '1.6rem', letterSpacing: '.35em' } } }}
-              />
-              <Button type="submit" variant="contained" disabled={busy || code.length !== 6 || !setup}>
-                {busy ? 'Checking…' : 'Turn on'}
-              </Button>
-            </Box>
-          </li>
-        </Box>
-      )}
+      <Box component="ol" sx={{ pl: 2.5, m: 0, display: 'grid', gap: 3, '& > li::marker': { color: colors.bronze, fontWeight: 600 } }}>
+        <li>
+          <Typography sx={{ fontWeight: 600 }}>Get an authenticator app</Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+            Google Authenticator or Microsoft Authenticator are free in the App Store and Google Play. On an iPhone, the built-in
+            Passwords app works too.
+          </Typography>
+        </li>
+        <li>
+          <Typography sx={{ fontWeight: 600, mb: 1 }}>Scan this code with the app</Typography>
+          {setup ? (
+            <>
+              <Box component="img" src={setup.qr} alt="QR code for your authenticator app" sx={{ width: 200, height: 200, display: 'block', bgcolor: '#fff', p: 1, borderRadius: 1, border: `1px solid ${colors.mist}` }} />
+              <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1.5 }}>
+                On this phone already? <a href={setup.link}>Open it in your app</a>, or type this key into the app:
+              </Typography>
+              <Typography sx={{ fontFamily: 'monospace', fontSize: '1rem', letterSpacing: '.05em', mt: 0.5, overflowWrap: 'anywhere' }}>{grouped}</Typography>
+            </>
+          ) : (
+            !error && <Skeleton variant="rounded" width={200} height={200} />
+          )}
+        </li>
+        <li>
+          <Typography sx={{ fontWeight: 600, mb: 1 }}>Type the 6-digit code the app shows</Typography>
+          <Box component="form" onSubmit={submit} sx={{ display: 'grid', gap: 2, maxWidth: 320 }}>
+            <TextField
+              label="6-digit code"
+              required
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              slotProps={{ htmlInput: { inputMode: 'numeric', pattern: '[0-9]{6}', style: { fontSize: '1.6rem', letterSpacing: '.35em' } } }}
+            />
+            <Button type="submit" variant="contained" disabled={busy || code.length !== 6 || !setup}>
+              {busy ? 'Checking…' : 'Turn on'}
+            </Button>
+            {!required && <Button color="inherit" onClick={skip}>Not now</Button>}
+          </Box>
+        </li>
+      </Box>
       {error && <Alert severity="error" sx={{ mt: 3 }}>{error}</Alert>}
     </FamilyLayout>
   );

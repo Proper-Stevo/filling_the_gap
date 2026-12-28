@@ -37,8 +37,8 @@ export function Welcome() {
         <Button component={RouterLink} to="/family/secure?next=/family/new" sx={card}>
           <Typography sx={{ fontWeight: 600, fontSize: '1.15rem' }}>Yes, I'm in charge</Typography>
           <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
-            You'll create the memorial and decide what it says. Because owners can approve big changes, like taking a
-            memorial down, we'll lock your account with a code from your phone first. It takes about two minutes.
+            You'll create the memorial and decide what it says. Next, we'll show you an optional second lock for your
+            account, and you choose whether to turn it on.
           </Typography>
         </Button>
         <Button component={RouterLink} to="/family" sx={card}>
